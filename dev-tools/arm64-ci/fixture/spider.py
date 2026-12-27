@@ -43,11 +43,13 @@ class Spider:
             name = "搜索-" + str(vid)[2:]
         else:
             name = "测试视频A" if str(vid) == "v1" else "测试视频B"
+        # B 用独立文件 test2.mp4，与 A 各自有独立播放进度
+        file_name = "test2.mp4" if str(vid) == "v2" else "test.mp4"
         return {"list": [{
             "vod_id": vid,
             "vod_name": name,
             "vod_play_from": "本地",
-            "vod_play_url": "正片$%s/test.mp4" % BASE,
+            "vod_play_url": "正片$%s/%s" % (BASE, file_name),
         }]}
 
     def playerContent(self, flag, id, vipFlags=None):
