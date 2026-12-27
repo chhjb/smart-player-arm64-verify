@@ -901,9 +901,9 @@ PY
   dump ui_17_settings
   if has ui_17_settings "点播配置"; then
     tap ui_17_settings "点播配置"
-    if wait_for ui_17_cfg "Tab 2 of 2" 10; then
-      # 进入点播页时可能因自动加载站点回到 Tab 1，显式切到「配置」标签
-      tap ui_17_cfg "Tab 2 of 2"
+    if wait_for ui_17_cfg "设置 / 配置管理" 10; then
+      # 顶部「设置 / 配置管理」按钮进入配置标签（与底部 Tab 等价）
+      tap ui_17_cfg "设置 / 配置管理"
       if wait_for ui_17_cfg2 "已保存的配置" 10; then
         dump ui_17_cfg2
         shot 17_cfg_hidden
