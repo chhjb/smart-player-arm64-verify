@@ -177,10 +177,49 @@ PY
   adb logcat -d -t 1200 > "$OUT/02_logcat_vod.txt" 2>/dev/null || true
   grep -iE "python|chaquopy|pyInvoke|spider|PySpider|error|Error|Exception" "$OUT/02_logcat_vod.txt" | tail -30 > "$OUT/02_logcat_vod_err.txt" 2>/dev/null || true
 
-  # 返回入口页，进直播
-  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
-  dump ui_06b_back_main
-  tap ui_06b_back_main "Tab 4 of 5"
+  echo "--- 阶段 2b：分类切换 + 站点搜索 ---"
+  dump ui_06_vod_before_cat
+  tap ui_06_vod_before_cat "连续剧"
+  cat_ok=0
+  for i in $(seq 1 12); do
+    sleep 2; dump ui_06b_cat_series
+    if has ui_06b_cat_series "测试视频B" && ! has ui_06b_cat_series "测试视频A"; then cat_ok=1; break; fi
+  done
+  shot 06c_cat_series
+  if [ "$cat_ok" = "1" ]; then ok "分类切换生效（连续剧分类仅显示测试视频B）"; else bad "分类切换未生效（见 ui_06b_cat_series.xml）"; fi
+  tap ui_06b_cat_series "电影"
+  movie_ok=0
+  for i in $(seq 1 12); do
+    sleep 2; dump ui_06c_cat_movie
+    if has ui_06c_cat_movie "测试视频A" && ! has ui_06c_cat_movie "测试视频B"; then movie_ok=1; break; fi
+  done
+  if [ "$movie_ok" = "1" ]; then ok "分类切换生效（电影分类仅显示测试视频A）"; else bad "电影分类内容不符（见 ui_06c_cat_movie.xml）"; fi
+  # 搜索：fixture 的 searchContent 返回「搜索-<关键词>」，可证明关键词透传到脚本
+  dump ui_06d_search_page
+  XY_EDIT=$(python3 dev-tools/ui_helper.py tapclass "$OUT/ui_06d_search_page.xml" EditText 2>/dev/null)
+  XY_SUBMIT=$(python3 dev-tools/ui_helper.py rightbtn "$OUT/ui_06d_search_page.xml" 2>/dev/null)
+  if [ -n "$XY_EDIT" ] && [ -n "$XY_SUBMIT" ]; then
+    adb shell input tap $XY_EDIT >/dev/null 2>&1; sleep 1
+    adb shell input text "test" >/dev/null 2>&1; sleep 1
+    adb shell input tap $XY_SUBMIT >/dev/null 2>&1
+    if wait_for ui_06e_search_result "搜索-test" 15; then
+      ok "站点搜索生效（关键词 test 透传到脚本并展示结果）"
+    else
+      bad "站点搜索未返回关键词结果（见 ui_06e_search_result.xml）"
+    fi
+    shot 06d_search_result
+  else
+    bad "点播页未找到搜索输入框/提交按钮（edit=$XY_EDIT submit=$XY_SUBMIT）"
+  fi
+  crash_clean 02b && ok "分类/搜索过程无崩溃/ANR" || bad "分类/搜索过程有崩溃/ANR"
+
+  # 搜索态下返回栈不确定，冷启动回首页再进直播（配置已落盘）
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  sleep 1
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 5
+  dump ui_06f_restart_home
+  tap ui_06f_restart_home "Tab 4 of 5"
   if wait_for ui_07_live_entry "本地直播" 8; then
     ok "直播入口卡片显示注入的配置"
   else
@@ -346,6 +385,76 @@ PY
           ok "直播日志无播放错误"
         fi
         crash_clean 04b && ok "直播起播无崩溃/ANR" || bad "直播起播有崩溃/ANR"
+        # 直播换台：下一台 → 测试频道二；再下一台回绕 → 测试频道一
+        # 控制栏 3 秒自动隐藏，故先 dump 看按钮，不在则点视频区唤出后再取
+        live_btn_tap() { # $1=按钮文本 $2=证据名
+          local btn="$1" tag="$2" xy
+          # 点视频区翻转控制栏：隐藏→显示；显式显示→隐藏
+          adb shell input tap 640 320 >/dev/null 2>&1
+          sleep 0.6
+          dump "$tag"
+          if ! has "$tag" "$btn"; then
+            # 刚才是显示态被我们收起 → 再点一次唤出，尽快 dump + 点按钮（<3s 自动隐藏）
+            adb shell input tap 640 320 >/dev/null 2>&1
+            sleep 0.5
+            dump "$tag"
+          fi
+          xy=$(python3 dev-tools/ui_helper.py tap "$OUT/$tag.xml" "$btn" 2>/dev/null) || return 1
+          adb shell input tap $xy >/dev/null 2>&1
+          return 0
+        }
+        H2_0=0; H1_LIVE_0=0
+        if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+          H2_0=$(grep -c 'GET /test2.mp4' "$HTTP_LOG" || true)
+          H1_LIVE_0=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true)
+        fi
+        if live_btn_tap "1/2" ui_09f_live_ctrl; then
+          sleep 2
+          dump ui_09f_live_ch2
+          if ! has ui_09f_live_ch2 "测试频道二"; then
+            adb shell input tap 640 320 >/dev/null 2>&1; sleep 1; dump ui_09f_live_ch2
+          fi
+          shot 07d_live_ch2
+          if has ui_09f_live_ch2 "测试频道二"; then
+            ok "直播换台成功（下一台 → 测试频道二）"
+          else
+            bad "直播换台后未显示频道二（见 ui_09f_live_ch2.xml）"
+          fi
+          if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+            H2_1=$(grep -c 'GET /test2.mp4' "$HTTP_LOG" || true)
+            if [ "${H2_1:-0}" -gt "${H2_0:-0}" ]; then
+              ok "换台后真实取流 /test2.mp4（HTTP 命中递增）"
+            else
+              bad "换台未取流 /test2.mp4（HTTP 未收到请求）"
+            fi
+          fi
+        else
+          bad "直播控制栏未找到「1/2」（下一台）按钮"
+        fi
+        # 再下一台回绕到频道一
+        if live_btn_tap "2/2" ui_09g_live_ctrl; then
+          sleep 2
+          dump ui_09h_live_back_ch1
+          if ! has ui_09h_live_back_ch1 "测试频道一"; then
+            adb shell input tap 640 320 >/dev/null 2>&1; sleep 1; dump ui_09h_live_back_ch1
+          fi
+          if has ui_09h_live_back_ch1 "测试频道一"; then
+            ok "直播换台回绕成功（回到测试频道一）"
+          else
+            bad "直播换台回绕失败（见 ui_09h_live_back_ch1.xml）"
+          fi
+          if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+            H1_LIVE_1=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true)
+            if [ "${H1_LIVE_1:-0}" -gt "${H1_LIVE_0:-0}" ]; then
+              ok "换台回绕后真实取流 /test.mp4（HTTP 命中递增）"
+            else
+              bad "换台回绕未取流 /test.mp4（HTTP 未收到请求）"
+            fi
+          fi
+        else
+          bad "直播控制栏未找到「2/2」（下一台）按钮"
+        fi
+        crash_clean 04c && ok "直播换台无崩溃/ANR" || bad "直播换台有崩溃/ANR"
         adb shell input keyevent 3 >/dev/null 2>&1; sleep 3
         adb shell dumpsys audio > "$OUT/04b_audio_livebg.txt" 2>/dev/null || true
         adb shell dumpsys media_session > "$OUT/04b_media_session_livebg.txt" 2>/dev/null || true

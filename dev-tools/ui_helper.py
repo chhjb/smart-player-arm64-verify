@@ -4,6 +4,8 @@
 用法：
   ui_helper.py has  <ui.xml> <substr>   # 任一节点 text/content-desc 含 substr → 退出 0
   ui_helper.py tap  <ui.xml> <substr>   # 打印节点中心 "x y"（优先 Button/clickable）
+  ui_helper.py tapclass <ui.xml> <cls>  # 按控件类名（如 EditText）打印首个可点节点中心
+  ui_helper.py rightbtn <ui.xml>        # 打印 EditText 同行右侧 Button 中心（搜索提交按钮）
   ui_helper.py print <ui.xml>           # 打印全部非空节点的 bounds/文本（留证）
   ui_helper.py times <ui.xml>           # 打印界面上的 mm:ss 时间文本
 """
@@ -54,11 +56,42 @@ def main():
                 seen.append(m)
         print(" ".join(seen) if seen else "")
         return
+    if cmd == "rightbtn":
+        # 找 EditText 同一水平行右侧最近的可点 Button（搜索图标按钮无文本语义）
+        edit = None
+        for t, b, c, cl in ns:
+            if "EditText" in cl:
+                edit = center(b)
+                break
+        if not edit:
+            sys.exit(2)
+        cands = []
+        for t, b, c, cl in ns:
+            if not c or "Button" not in cl:
+                continue
+            xy = center(b)
+            if not xy:
+                continue
+            if xy[0] > edit[0] and abs(xy[1] - edit[1]) < 60:
+                cands.append(xy)
+        if not cands:
+            sys.exit(2)
+        cands.sort(key=lambda p: p[0])
+        print(cands[0][0], cands[0][1])
+        return
     if len(sys.argv) < 4:
         sys.exit(2)
     pat = sys.argv[3]
     if cmd == "has":
         sys.exit(0 if any(pat in t for t, _, _, _ in ns) else 1)
+    if cmd == "tapclass":
+        for t, b, c, cl in ns:
+            if pat in cl and c:
+                xy = center(b)
+                if xy:
+                    print(xy[0], xy[1])
+                    return
+        sys.exit(2)
     if cmd == "tap":
         cands = [(t, b, c, cl) for t, b, c, cl in ns if pat in t]
         if not cands:

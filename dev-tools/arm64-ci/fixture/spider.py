@@ -27,12 +27,22 @@ class Spider:
         }
 
     def categoryContent(self, tid, pg, filter=False, extend=None):
-        return {"list": self._items(), "page": 1, "pagecount": 1,
-                "limit": 20, "total": 2}
+        # 分类可区分：tid=1 电影 → 仅 A；tid=2 连续剧 → 仅 B；其余 → 全部
+        items = self._items()
+        t = str(tid)
+        if t == "1":
+            items = items[:1]
+        elif t == "2":
+            items = items[1:]
+        return {"list": items, "page": 1, "pagecount": 1,
+                "limit": 20, "total": len(items)}
 
     def detailContent(self, ids):
         vid = ids[0] if isinstance(ids, (list, tuple)) and ids else "v1"
-        name = "测试视频A" if str(vid) == "v1" else "测试视频B"
+        if str(vid).startswith("s-"):
+            name = "搜索-" + str(vid)[2:]
+        else:
+            name = "测试视频A" if str(vid) == "v1" else "测试视频B"
         return {"list": [{
             "vod_id": vid,
             "vod_name": name,
@@ -44,4 +54,8 @@ class Spider:
         return {"parse": 0, "playUrl": id, "header": {}}
 
     def searchContent(self, key, quick=False, pg="1"):
-        return {"list": self._items()}
+        # 搜索结果带关键词：证明 App 把输入词透传给了 searchContent
+        return {"list": [{
+            "vod_id": "s-%s" % key, "vod_name": "搜索-%s" % key,
+            "vod_pic": "", "vod_remarks": "搜索结果", "type_name": "电影",
+        }]}
