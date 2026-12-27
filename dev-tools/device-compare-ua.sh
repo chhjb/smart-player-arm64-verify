@@ -54,16 +54,21 @@ run_ver() {
   adb install -r "$apk" >/dev/null 2>&1 || { bad "$tag 安装失败"; return 1; }
   adb root >/dev/null 2>&1 || true
   sleep 1
+  # 先冷启动一次让 App 建立 app_flutter 目录（直接注入会被首启覆盖）
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 4
+  adb shell am force-stop "$PKG" >/dev/null 2>&1
+  sleep 1
   # 重新注入同一份 prefs
   local DIR="/data/user/0/$PKG/app_flutter"
   adb push "$OUT/prefs_shared.json" /data/local/tmp/sp.json >/dev/null 2>&1
   adb shell "mkdir -p $DIR && cat /data/local/tmp/sp.json > $DIR/smart_player_prefs.json"
   APPUID=$(adb shell stat -c %u "$DIR" 2>/dev/null | tr -d '\r')
   APPGID=$(adb shell stat -c %g "$DIR" 2>/dev/null | tr -d '\r')
-  adb shell "chown $APPUID:$APPGID $DIR/smart_player_prefs.json; chmod 600 $DIR/smart_player_prefs.json"
+  adb shell "chown $APPUID:$APPGID $DIR/smart_player_prefs.json; chmod 600 $DIR/smart_player_prefs.json; restorecon $DIR/smart_player_prefs.json 2>/dev/null || true"
+  adb shell "ls -lZ $DIR/smart_player_prefs.json" > "$OUT/${tag}_prefs_ls.txt" 2>&1 || true
+  cat "$OUT/${tag}_prefs_ls.txt"
   adb logcat -c 2>/dev/null || true
-  adb shell am force-stop "$PKG" >/dev/null 2>&1
-  sleep 1
   adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
   sleep 6
   dump "${tag}_home"
