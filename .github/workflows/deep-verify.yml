@@ -73,6 +73,23 @@ jobs:
           echo "== dns =="
           adb -s $D shell 'getprop | grep -iE "dns|net\."' 2>&1 | head -20 || true
 
+      - name: 给容器补 DNS（redroid eth0 默认 DnsAddresses 为空）
+        run: |
+          D=127.0.0.1:5555
+          adb -s $D root || true
+          sleep 2
+          adb -s $D wait-for-device || true
+          NETID=$(adb -s $D shell 'dumpsys connectivity' 2>/dev/null | grep -m1 -i "Active default network" | grep -oE '[0-9]+' || true)
+          echo "netId=$NETID"
+          if [ -n "$NETID" ]; then
+            adb -s $D shell "ndc resolver setnetdns $NETID '' 8.8.8.8 1.1.1.1" 2>&1 || true
+            adb -s $D shell "ndc resolver flushnet $NETID" 2>&1 || true
+          fi
+          echo "== 解析验证（ping 域名）=="
+          adb -s $D shell 'ping -c 1 -W 3 www.google.com' 2>&1 | tail -3 || true
+          echo "== DnsAddresses =="
+          adb -s $D shell 'dumpsys connectivity' 2>&1 | grep -m2 -oE "DnsAddresses: \[[^]]*\]" || true
+
       - name: 起本地测试源 + 跑深度验证
         run: |
           (cd dev-tools/arm64-ci/fixture && nohup python3 -m http.server 8088 --bind 0.0.0.0 > /tmp/http.log 2>&1 &)
