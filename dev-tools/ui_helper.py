@@ -45,19 +45,20 @@ def main():
             if tt:
                 print(f"  {b} clickable={c} {cl.split('.')[-1]} :: {tt[:140]!r}")
         return
-    if len(sys.argv) < 4:
-        sys.exit(2)
-    pat = sys.argv[3]
-    if cmd == "has":
-        sys.exit(0 if any(pat in t for t, _, _, _ in ns) else 1)
     if cmd == "times":
         # 打印界面上的 mm:ss 时间文本（播放进度/总时长），用于验证进度真在走
+        # 注意：本命令只需 2 个参数，必须放在 len<4 检查之前
         seen = []
         for t, _, _, _ in ns:
             for m in re.findall(r"\b\d{1,2}:\d{2}\b", t):
                 seen.append(m)
         print(" ".join(seen) if seen else "")
         return
+    if len(sys.argv) < 4:
+        sys.exit(2)
+    pat = sys.argv[3]
+    if cmd == "has":
+        sys.exit(0 if any(pat in t for t, _, _, _ in ns) else 1)
     if cmd == "tap":
         cands = [(t, b, c, cl) for t, b, c, cl in ns if pat in t]
         if not cands:
