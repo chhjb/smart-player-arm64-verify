@@ -588,8 +588,11 @@ PY
             shot 07e_live_sheet
             adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
             dump ui_10_live_sheet_closed
-            if has ui_10_live_sheet_closed "Back" && ! has ui_10_live_sheet_closed "最近观看" \
-              && ! has ui_10_live_sheet_closed "Tab 1 of 2" && ! has ui_10_live_sheet_closed "Tab 1 of 5"; then
+            # 返回后仍在全屏直播播放页：全屏+控制栏隐藏时语义树只剩播放器根视图，
+            # 用「浮层标记消失 + 不是直播列表/首页 + 仍在本 App」判定未误退页。
+            if ! has ui_10_live_sheet_closed "最近观看" && ! has ui_10_live_sheet_closed "测试频道二" \
+              && ! has ui_10_live_sheet_closed "Tab 1 of 2" && ! has ui_10_live_sheet_closed "Tab 1 of 5" \
+              && grep -q 'package="com.workbuddy.smart_player"' "$OUT/ui_10_live_sheet_closed.xml"; then
               ok "返回键先关闭选台浮层（仍停留在直播播放页）"
             else
               bad "返回键未关闭浮层或误退出播放页（见 ui_10_live_sheet_closed.xml）"
