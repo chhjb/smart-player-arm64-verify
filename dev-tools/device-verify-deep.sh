@@ -901,32 +901,38 @@ PY
   dump ui_17_settings
   if has ui_17_settings "点播配置"; then
     tap ui_17_settings "点播配置"
-    if wait_for ui_17_cfg "已保存的配置" 10; then
-      dump ui_17_cfg
-      shot 17_cfg_hidden
-      if has ui_17_cfg "地址已隐藏" && has ui_17_cfg "显示完整地址" && ! has ui_17_cfg "$PORT"; then
-        ok "配置列表默认隐藏地址（无端口 $PORT 明文，提供眼睛按钮）"
+    if wait_for ui_17_cfg "Tab 2 of 2" 10; then
+      # 进入点播页时可能因自动加载站点回到 Tab 1，显式切到「配置」标签
+      tap ui_17_cfg "Tab 2 of 2"
+      if wait_for ui_17_cfg2 "已保存的配置" 10; then
+        dump ui_17_cfg2
+        shot 17_cfg_hidden
+        if has ui_17_cfg2 "地址已隐藏" && has ui_17_cfg2 "显示完整地址" && ! has ui_17_cfg2 "$PORT"; then
+          ok "配置列表默认隐藏地址（无端口 $PORT 明文，提供眼睛按钮）"
+        else
+          bad "配置列表地址默认未隐藏（见 ui_17_cfg2.xml）"
+        fi
+        tap ui_17_cfg2 "显示完整地址"
+        sleep 1
+        dump ui_17_cfg_shown
+        shot 17_cfg_shown
+        if has ui_17_cfg_shown "隐藏地址" && has ui_17_cfg_shown "$PORT"; then
+          ok "点眼睛后临时明文显示完整地址（含端口 $PORT）"
+        else
+          bad "点眼睛后未显示完整地址（见 ui_17_cfg_shown.xml）"
+        fi
+        tap ui_17_cfg_shown "隐藏地址"
+        sleep 1
+        dump ui_17_cfg_hidden2
+        if has ui_17_cfg_hidden2 "地址已隐藏" && ! has ui_17_cfg_hidden2 "$PORT"; then
+          ok "再次点击眼睛后恢复隐藏"
+        else
+          bad "再次点击后未恢复隐藏（见 ui_17_cfg_hidden2.xml）"
+        fi
+        crash_clean 10 && ok "配置地址隐藏流程无崩溃/ANR" || bad "配置地址隐藏流程有崩溃/ANR"
       else
-        bad "配置列表地址默认未隐藏（见 ui_17_cfg.xml）"
+        bad "点播配置页未显示已保存配置（见 ui_17_cfg2.xml）"
       fi
-      tap ui_17_cfg "显示完整地址"
-      sleep 1
-      dump ui_17_cfg_shown
-      shot 17_cfg_shown
-      if has ui_17_cfg_shown "隐藏地址" && has ui_17_cfg_shown "$PORT"; then
-        ok "点眼睛后临时明文显示完整地址（含端口 $PORT）"
-      else
-        bad "点眼睛后未显示完整地址（见 ui_17_cfg_shown.xml）"
-      fi
-      tap ui_17_cfg_shown "隐藏地址"
-      sleep 1
-      dump ui_17_cfg_hidden2
-      if has ui_17_cfg_hidden2 "地址已隐藏" && ! has ui_17_cfg_hidden2 "$PORT"; then
-        ok "再次点击眼睛后恢复隐藏"
-      else
-        bad "再次点击后未恢复隐藏（见 ui_17_cfg_hidden2.xml）"
-      fi
-      crash_clean 10 && ok "配置地址隐藏流程无崩溃/ANR" || bad "配置地址隐藏流程有崩溃/ANR"
     else
       bad "点播配置页未打开（见 ui_17_cfg.xml）"
     fi
