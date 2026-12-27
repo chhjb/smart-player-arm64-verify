@@ -794,6 +794,95 @@ PY
   else
     bad "设置页缺少「观看历史与收藏」入口"
   fi
+
+  echo "--- 阶段 9：坏源失败提示 + 恢复后重试 ---"
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  sleep 1
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_16_main
+  tap ui_16_main "Tab 3 of 5"
+  if wait_for ui_16_vod_entry "本地测试源" 8; then
+    tap ui_16_vod_entry "本地测试源"
+    if wait_for ui_16_vod_list "测试视频A" 25; then
+      # 列表加载正常后停掉本地测试源，制造「连接失败」坏源
+      SRV_PIDS=$(pgrep -f "serve.py" 2>/dev/null | tr '\n' ' ' || true)
+      if [ -n "${SRV_PIDS// /}" ]; then
+        kill $SRV_PIDS 2>/dev/null || true
+        sleep 1
+        SRV_LEFT=$(pgrep -f "serve.py" 2>/dev/null | tr '\n' ' ' || true)
+        if [ -n "${SRV_LEFT// /}" ]; then
+          kill -9 $SRV_LEFT 2>/dev/null || true
+          sleep 1
+          ok "已停止本地测试源（强制，制造连接失败）"
+        else
+          ok "已停止本地测试源（制造连接失败）"
+        fi
+      else
+        bad "未找到本地测试源进程，无法制造失败"
+      fi
+      tap ui_16_vod_list "测试视频A"
+      ERR_OK=0
+      for i in $(seq 1 35); do
+        dump ui_16_error
+        if has ui_16_error "播放失败" && has ui_16_error "重试"; then ERR_OK=1; break; fi
+        sleep 2
+      done
+      shot 16_play_error
+      if [ "$ERR_OK" = "1" ]; then
+        ok "坏源下显示「播放失败」+「重试」（未静默卡死）"
+        if has ui_16_error "正在起播"; then
+          bad "失败页仍显示「正在起播」（状态未收敛）"
+        else
+          ok "失败态已收敛（不再显示「正在起播」）"
+        fi
+      else
+        bad "坏源下未出现「播放失败/重试」（见 ui_16_error.xml）"
+      fi
+      crash_clean 09b && ok "播放失败过程无崩溃/ANR" || bad "播放失败过程有崩溃/ANR"
+      # 恢复测试源，点「重试」应重新起播
+      nohup python3 dev-tools/arm64-ci/fixture/serve.py "$FIX" "$PORT" >> "${HTTP_LOG:-/tmp/http.log}" 2>&1 &
+      REACH=0
+      for i in $(seq 1 10); do
+        if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/config.json"; then REACH=1; break; fi
+        sleep 1
+      done
+      if [ "$REACH" = "1" ]; then ok "本地测试源已恢复"; else bad "本地测试源未能重启（curl 不可达）"; fi
+      RH0=0
+      if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then RH0=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true); fi
+      if has ui_16_error "重试"; then
+        tap ui_16_error "重试"
+        sleep 5
+        dump ui_16_retry
+        shot 16_retry_a
+        sleep 3
+        shot 16_retry_b
+        RTR_DIFF=$(python3 dev-tools/img_diff.py "$OUT/16_retry_a.png" "$OUT/16_retry_b.png" 2>/dev/null | tr -d '\r')
+        RH1=0
+        if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then RH1=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true); fi
+        if ! has ui_16_retry "播放失败" && [ -n "$RTR_DIFF" ] && awk -v d="$RTR_DIFF" 'BEGIN{exit !(d>1.0)}' \
+          && [ "${RH1:-0}" -gt "${RH0:-0}" ]; then
+          ok "点「重试」恢复播放（帧间像素差 $RTR_DIFF，/test.mp4 取流 $RH0→$RH1）"
+        else
+          bad "点「重试」未恢复播放（像素差 ${RTR_DIFF:-NA}，取流 ${RH0}→${RH1}，见 ui_16_retry.xml / 16_retry_*.png）"
+        fi
+        sleep 1
+        dump ui_16_retry2
+        if has ui_16_retry2 "播放失败"; then
+          bad "重试后又出现「播放失败」（未稳定恢复）"
+        else
+          ok "重试后播放页稳定（无「播放失败」）"
+        fi
+      else
+        bad "失败页未找到「重试」按钮"
+      fi
+      crash_clean 09 && ok "重试恢复过程无崩溃/ANR" || bad "重试恢复过程有崩溃/ANR"
+    else
+      bad "阶段 9 点播列表未加载"
+    fi
+  else
+    bad "阶段 9 点播入口卡片丢失"
+  fi
 fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
