@@ -79,7 +79,7 @@ show_ctrl() { # $1=证据名 $2=期望出现的按钮文本（默认 暂停）�
   dump "$tag"
   if ! has "$tag" "$want"; then
     adb shell input tap 360 640 >/dev/null 2>&1
-    sleep 1
+    sleep 0.6
     dump "$tag"
   fi
 }
@@ -339,14 +339,24 @@ PY
 
     echo "--- 阶段 3b：暂停/继续 + 收藏 ---"
     if ctrl_tap ui_08_p_ctrl "暂停" "播放"; then
+      TP1=$(time_first ui_08_p_ctrl)
       sleep 3
       dump ui_08_p_paused2
-      TP1=$(time_first ui_08_p_ctrl)
       TP2=$(time_first ui_08_p_paused2)
       if has ui_08_p_ctrl "播放" && [ -n "$TP1" ] && [ -n "$TP2" ] && [ "$TP1" = "$TP2" ]; then
         ok "暂停生效（按钮切为「播放」且进度冻结 $TP1 = $TP2）"
       else
         bad "暂停未生效（按钮/进度 $TP1 → $TP2，见 ui_08_p_ctrl.xml / ui_08_p_paused2.xml）"
+      fi
+      # 暂停态控制栏不会按 3 秒计时自动隐藏，在此验证收藏可稳定点击
+      tap ui_08_p_paused2 "收藏"
+      sleep 1
+      dump ui_08_faved
+      shot 07d_faved
+      if has ui_08_faved "取消收藏"; then
+        ok "播放页收藏生效（按钮变为「取消收藏」）"
+      else
+        bad "播放页收藏未生效（见 ui_08_faved.xml）"
       fi
       if ctrl_tap ui_08_p_resumed "播放" "暂停"; then
         TR1=$(time_first ui_08_p_resumed)
@@ -363,12 +373,6 @@ PY
       fi
     else
       bad "暂停按钮点击未生效（见 ui_08_p_ctrl.xml）"
-    fi
-    if ctrl_tap ui_08_fav_before "收藏" "取消收藏"; then
-      shot 07d_faved
-      ok "播放页收藏生效（按钮变为「取消收藏」）"
-    else
-      bad "播放页收藏未生效（见 ui_08_fav_before.xml）"
     fi
     crash_clean 03b && ok "暂停/继续/收藏过程无崩溃/ANR" || bad "暂停/继续/收藏过程有崩溃/ANR"
 
@@ -700,7 +704,7 @@ PY
   for i in 1 2 3 4; do
     dump ui_15_settings
     if has ui_15_settings "观看历史与收藏"; then break; fi
-    adb shell input swipe 360 1050 360 450 300 >/dev/null 2>&1
+    adb shell input swipe 360 900 360 320 300 >/dev/null 2>&1
     sleep 1
   done
   dump ui_15_settings
