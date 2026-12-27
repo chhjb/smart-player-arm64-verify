@@ -54,6 +54,10 @@ dump() { # $1=证据名
   adb shell 'cat /sdcard/ui.xml 2>/dev/null' > "$OUT/$1.xml" || true
 }
 has()  { python3 dev-tools/ui_helper.py has "$OUT/$1.xml" "$2"; }
+time_first() { # $1=证据名（不含 .xml）：输出首个非零 mm:ss
+  python3 dev-tools/ui_helper.py times "$OUT/$1.xml" 2>/dev/null | tr ' ' '\n' \
+    | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1
+}
 tap()  { # $1=证据名 $2=文本
   local xy
   xy=$(python3 dev-tools/ui_helper.py tap "$OUT/$1.xml" "$2" 2>/dev/null) || { bad "  UI 找不到可点元素：$2（dump=$1）"; return 1; }
@@ -109,6 +113,13 @@ shot 03_live_empty
 tap ui_03_live_empty "Tab 5 of 5"
 sleep 2; dump ui_04_settings; shot 04_settings
 has ui_04_settings "设置" && ok "设置页可达" || bad "设置页未打开"
+PKG_VER=$(adb shell dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -1 | tr -d '\r')
+PKG_VC=$(adb shell dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1 | tr -d '\r')
+if [ -n "$PKG_VER" ] && has ui_04_settings "v$PKG_VER" && has ui_04_settings "($PKG_VC)"; then
+  ok "设置页版本号与安装包一致（v$PKG_VER ($PKG_VC)）"
+else
+  bad "设置页版本号与安装包不一致（安装包 v$PKG_VER ($PKG_VC)，见 ui_04_settings.xml）"
+fi
 crash_clean 01 && ok "阶段 1 无崩溃/ANR" || bad "阶段 1 有崩溃/ANR"
 
 # =====================================================================
@@ -327,6 +338,15 @@ PY
       bad "回前台失败（前台 Activity 不是本包）"
     fi
     shot 08_foreground_again
+    sleep 2; dump ui_08b_fg_player
+    T_FG1=$(time_first ui_08b_fg_player)
+    sleep 3; dump ui_08c_fg_player
+    T_FG2=$(time_first ui_08c_fg_player)
+    if [ -n "$T_FG1" ] && [ -n "$T_FG2" ] && [ "$T_FG1" != "$T_FG2" ] && has ui_08c_fg_player "暂停"; then
+      ok "回前台后自动恢复播放（进度 $T_FG1 → $T_FG2）"
+    else
+      bad "回前台后未恢复播放（进度 $T_FG1 → $T_FG2，见 ui_08c_fg_player.xml）"
+    fi
 
     # 旋转到横屏再回竖屏
     adb shell settings put system accelerometer_rotation 0 >/dev/null 2>&1 || true
@@ -501,6 +521,109 @@ PY
   fi
   shot 10_restart_live
   crash_clean 05 && ok "重启后流程无崩溃/ANR" || bad "重启后流程有崩溃/ANR"
+
+  echo "--- 阶段 6：继续观看（点播进度与续播）---"
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_13_main
+  tap ui_13_main "Tab 3 of 5"
+  if wait_for ui_13_vod_entry "本地测试源" 8; then
+    tap ui_13_vod_entry "本地测试源"
+    if wait_for ui_13_vod_list "测试视频A" 25; then
+      tap ui_13_vod_list "测试视频A"
+      sleep 7
+      dump ui_13_vod_playing
+      PV1=$(time_first ui_13_vod_playing)
+      sleep 3
+      dump ui_13_vod_playing2
+      PV2=$(time_first ui_13_vod_playing2)
+      shot 11_vod_playing
+      if [ -n "$PV1" ] && [ -n "$PV2" ] && [ "$PV1" != "$PV2" ]; then
+        ok "继续观看前置：点播再次起播（进度 $PV1 → $PV2）"
+      else
+        bad "继续观看前置：点播未起播（进度 $PV1 → $PV2）"
+      fi
+      # 退出播放器（触发进度落盘），再退一层回主界面
+      adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+      adb shell input keyevent 4 >/dev/null 2>&1; sleep 3
+      dump ui_13_after_exit
+      tap ui_13_after_exit "Tab 1 of 5"
+      sleep 3
+      dump ui_13_home
+      shot 12_home_continue
+      if has ui_13_home "继续观看" && has ui_13_home "测试视频A"; then
+        ok "播放退出后首页出现「继续观看 · 测试视频A」"
+      else
+        bad "首页未出现点播继续观看卡片（见 ui_13_home.xml）"
+      fi
+      tap ui_13_home "测试视频A"
+      sleep 5
+      dump ui_13_resume
+      shot 13_resume
+      if has ui_13_resume "播放失败"; then
+        bad "继续观看续播显示「播放失败」"
+      else
+        TR1=$(time_first ui_13_resume)
+        sleep 3
+        dump ui_13_resume2
+        TR2=$(time_first ui_13_resume2)
+        if [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
+          ok "从继续观看续播成功（进度 $TR1 → $TR2）"
+        else
+          bad "从继续观看进入后未正常续播（进度 $TR1 → $TR2，见 ui_13_resume*.xml）"
+        fi
+      fi
+      crash_clean 06 && ok "继续观看流程无崩溃/ANR" || bad "继续观看流程有崩溃/ANR"
+    else
+      bad "阶段 6 点播列表未加载"
+    fi
+  else
+    bad "阶段 6 点播入口卡片丢失"
+  fi
+
+  echo "--- 阶段 7：覆盖安装后配置/历史不丢 ---"
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  sleep 1
+  adb install -r "$APK" > "$OUT/07_install_r.log" 2>&1
+  if grep -qi "Success" "$OUT/07_install_r.log"; then
+    ok "覆盖安装成功（install -r）"
+  else
+    bad "覆盖安装失败：$(tail -2 "$OUT/07_install_r.log" | tr '\n' ' ')"
+  fi
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_14_after_upgrade_home
+  if has ui_14_after_upgrade_home "继续观看" && has ui_14_after_upgrade_home "测试视频A"; then
+    ok "覆盖安装后继续观看记录保留"
+  else
+    bad "覆盖安装后继续观看记录丢失（见 ui_14_after_upgrade_home.xml）"
+  fi
+  tap ui_14_after_upgrade_home "Tab 3 of 5"
+  if wait_for ui_14_vod_entry "本地测试源" 8; then
+    ok "覆盖安装后点播配置仍在"
+  else
+    bad "覆盖安装后点播配置丢失"
+  fi
+  tap ui_14_vod_entry "本地测试源"
+  if wait_for ui_14_vod_list "测试视频A" 25; then
+    ok "覆盖安装后点播列表仍可加载"
+  else
+    bad "覆盖安装后点播列表加载失败"
+  fi
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_14_main2
+  tap ui_14_main2 "Tab 4 of 5"
+  if wait_for ui_14_live_entry "本地直播" 8; then
+    ok "覆盖安装后直播配置仍在"
+  else
+    bad "覆盖安装后直播配置丢失"
+  fi
+  tap ui_14_live_entry "本地直播"
+  if wait_for ui_14_live_list "测试频道一" 12; then
+    ok "覆盖安装后直播频道列表仍可加载"
+  else
+    bad "覆盖安装后直播列表加载失败"
+  fi
+  crash_clean 07 && ok "覆盖安装流程无崩溃/ANR" || bad "覆盖安装流程有崩溃/ANR"
 fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
