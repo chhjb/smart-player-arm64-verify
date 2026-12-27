@@ -39,41 +39,58 @@ jobs:
             androidboot.redroid_gpu_mode=guest
           echo "native.bridge=$(docker exec redroid getprop ro.dalvik.vm.native.bridge || true)"
 
-      - name: 等开机（3 次重试 + 中途重连 adb）
+      - name: 等开机（docker exec 探活 + 单次长等待 + adb 双路径回退）
         run: |
           D=127.0.0.1:5555
-          for attempt in 1 2 3; do
-            echo "=== 开机尝试 $attempt ==="
-            adb disconnect $D >/dev/null 2>&1 || true
-            adb connect $D >/dev/null 2>&1 || true
-            ok=0
-            for i in $(seq 1 60); do
-              V=$(timeout 5 adb -s $D shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-              if [ "$V" = "1" ]; then
-                echo "boot_completed=1 (attempt $attempt, round $i)"
-                timeout 5 adb -s $D shell getprop ro.build.version.release || true
-                ok=1; break
+          sudo docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'
+          CID=$(sudo docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' redroid || true)
+          echo "container_ip=$CID"
+          for attempt in 1 2; do
+            echo "=== 开机等待 attempt $attempt（最多 5 分钟，不中途重启） ==="
+            adb kill-server >/dev/null 2>&1 || true
+            adb start-server >/dev/null 2>&1 || true
+            for i in $(seq 1 150); do
+              BC=$(sudo docker exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [ "$BC" = "1" ]; then
+                echo "boot_completed=1 (docker exec, attempt $attempt, round $i)"
+                for target in "$D" "$CID:5555"; do
+                  [ -z "$target" ] && continue
+                  adb disconnect "$target" >/dev/null 2>&1 || true
+                  OUT=$(adb connect "$target" 2>&1 | tr -d '\r' || true)
+                  echo "  adb connect $target -> $OUT"
+                  if timeout 8 adb -s "$target" shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then
+                    echo "ADB_TARGET=$target" >> "$GITHUB_ENV"
+                    echo "adb 已连接 $target"
+                    timeout 5 adb -s "$target" shell getprop ro.build.version.release || true
+                    exit 0
+                  fi
+                done
+                echo "  boot_completed=1 但 adb 连接未就绪，继续等待重试"
               fi
-              if [ $((i % 15)) -eq 0 ]; then
-                echo "  [attempt $attempt round $i] 重连 adb"
-                adb disconnect $D >/dev/null 2>&1 || true
-                adb connect $D >/dev/null 2>&1 || true
+              if [ $((i % 20)) -eq 0 ]; then
+                echo "  [attempt $attempt round $i] boot_completed='$BC' 重连 adb"
+                adb disconnect "$D" >/dev/null 2>&1 || true
+                adb connect "$D" >/dev/null 2>&1 | tail -1 || true
+                sudo docker exec redroid sh -c 'getprop init.svc.bootanim; getprop init.svc.adbd; ps -A 2>/dev/null | grep -E "system_server|adbd" | head -4' 2>/dev/null || true
               fi
               sleep 2
             done
-            if [ "$ok" = "1" ]; then exit 0; fi
-            echo "尝试 $attempt 超时；容器日志尾部："
-            sudo docker logs redroid --tail 30 2>&1 | tail -30 || true
-            if [ "$attempt" != "3" ]; then
+            echo "尝试 $attempt 超时；诊断："
+            sudo docker exec redroid sh -c 'getprop sys.boot_completed; getprop init.svc.bootanim; getprop init.svc.adbd; uptime; ps -A 2>/dev/null | grep -E "system_server|adbd|zygote" | head -5' 2>&1 || true
+            ss -lnt 2>/dev/null | grep -E '5555' || true
+            adb devices || true
+            sudo docker logs redroid --tail 40 2>&1 | tail -40 || true
+            if [ "$attempt" = "1" ]; then
               sudo docker restart redroid >/dev/null 2>&1 || true
-              sleep 8
+              sleep 10
             fi
           done
           exit 1
 
       - name: 设备网络诊断（留证）
         run: |
-          D=127.0.0.1:5555
+          D="${ADB_TARGET:-127.0.0.1:5555}"
+          echo "ADB_TARGET=$D"
           echo "== ip addr / route =="
           adb -s $D shell 'ip addr; ip route' 2>&1 | head -30 || true
           echo "== airplane =="
@@ -87,7 +104,7 @@ jobs:
 
       - name: 给容器补 DNS（redroid eth0 默认 DnsAddresses 为空）
         run: |
-          D=127.0.0.1:5555
+          D="${ADB_TARGET:-127.0.0.1:5555}"
           adb -s $D root || true
           sleep 2
           adb -s $D wait-for-device || true
@@ -121,7 +138,7 @@ jobs:
           echo "== 容器 → 宿主可达性探测 =="
           sudo docker exec redroid sh -c "printf 'GET /config.json HTTP/1.0\r\nHost: x\r\n\r\n' | /system/bin/toybox nc -w 3 $GW 8088" | head -8 || true
           echo "== 开始深度验证 =="
-          HTTP_LOG=/tmp/http.log HOST_IP="$GW" FIX_DIR=/tmp/fixture ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify-deep.sh "publish-download/智能播放器.apk"
+          HTTP_LOG=/tmp/http.log HOST_IP="$GW" FIX_DIR=/tmp/fixture ADB_DEVICE="${ADB_TARGET:-127.0.0.1:5555}" bash dev-tools/device-verify-deep.sh "publish-download/智能播放器.apk"
 
       - name: 收集运行时日志
         if: always()
