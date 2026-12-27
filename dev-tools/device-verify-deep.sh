@@ -358,6 +358,37 @@ PY
       else
         bad "播放页收藏未生效（见 ui_08_faved.xml）"
       fi
+      # 倍速（暂停态控制栏常驻，避免自动隐藏干扰）
+      tap ui_08_faved "1.0x"
+      sleep 1
+      dump ui_08_speed_sheet
+      if has ui_08_speed_sheet "播放速度" && has ui_08_speed_sheet "1.5x"; then
+        tap ui_08_speed_sheet "1.5x"
+        sleep 1
+        dump ui_08_speed_15
+        if has ui_08_speed_15 "1.5x" && ! has ui_08_speed_15 "播放速度"; then
+          ok "倍速切换生效（1.0x → 1.5x，面板自动收起）"
+        else
+          bad "倍速未切到 1.5x（见 ui_08_speed_15.xml）"
+        fi
+        tap ui_08_speed_15 "1.5x"
+        sleep 1
+        dump ui_08_speed_sheet2
+        if has ui_08_speed_sheet2 "播放速度"; then
+          tap ui_08_speed_sheet2 "1.0x"
+          sleep 1
+          dump ui_08_speed_reset
+          if has ui_08_speed_reset "1.0x" && ! has ui_08_speed_reset "播放速度"; then
+            ok "倍速恢复 1.0x"
+          else
+            bad "倍速恢复 1.0x 失败（见 ui_08_speed_reset.xml）"
+          fi
+        else
+          bad "再次打开倍速面板失败（见 ui_08_speed_sheet2.xml）"
+        fi
+      else
+        bad "倍速面板未打开或缺少档位（见 ui_08_speed_sheet.xml）"
+      fi
       if ctrl_tap ui_08_p_resumed "播放" "暂停"; then
         TR1=$(time_first ui_08_p_resumed)
         sleep 3
@@ -548,6 +579,27 @@ PY
           fi
         else
           bad "直播控制栏未找到「2/2」（下一台）按钮"
+        fi
+        # 选台浮层：打开 → 返回键只关浮层、不退播放页
+        if live_btn_tap "选台" ui_10_live_sheet; then
+          sleep 1
+          dump ui_10_live_sheet
+          if has ui_10_live_sheet "搜索·拼音首字母" && has ui_10_live_sheet "测试频道二"; then
+            ok "选台浮层打开（含搜索框与频道列表）"
+            shot 07e_live_sheet
+            adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
+            dump ui_10_live_sheet_closed
+            if has ui_10_live_sheet_closed "Back" && ! has ui_10_live_sheet_closed "搜索·拼音首字母" \
+              && ! has ui_10_live_sheet_closed "Tab 1 of 2" && ! has ui_10_live_sheet_closed "Tab 1 of 5"; then
+              ok "返回键先关闭选台浮层（仍停留在直播播放页）"
+            else
+              bad "返回键未关闭浮层或误退出播放页（见 ui_10_live_sheet_closed.xml）"
+            fi
+          else
+            bad "选台浮层未显示频道列表（见 ui_10_live_sheet.xml）"
+          fi
+        else
+          bad "直播控制栏未找到「选台」按钮"
         fi
         crash_clean 04c && ok "直播换台无崩溃/ANR" || bad "直播换台有崩溃/ANR"
         adb shell input keyevent 3 >/dev/null 2>&1; sleep 3
