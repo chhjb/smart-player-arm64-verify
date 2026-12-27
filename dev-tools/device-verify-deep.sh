@@ -27,9 +27,19 @@ OUT="device-verify-deep-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 PASS=0; FAIL=0
 
-ok()   { echo "  [PASS] $*"; PASS=$((PASS+1)); }
-bad()  { echo "  [FAIL] $*"; FAIL=$((FAIL+1)); }
-note() { echo "  [留证] $*"; }
+ok()   { echo "  [PASS] $*"; echo "[PASS] $*" >> "$OUT/summary.txt"; PASS=$((PASS+1)); }
+bad()  {
+  echo "  [FAIL] $*"; echo "[FAIL] $*" >> "$OUT/summary.txt"; FAIL=$((FAIL+1))
+  # 首次失败自动抓上下文（崩溃缓冲 + 最近日志 + 当前语义树），减少「不知断在哪」的返工
+  if [ "$FAIL" = "1" ]; then
+    {
+      echo "== crash buffer =="; adb logcat -d -b crash -t 200 2>/dev/null || true
+      echo "== logcat tail =="; adb logcat -d -t 120 2>/dev/null || true
+      dump 99_fail_ui; echo "== ui dump =="; cat "$OUT/99_fail_ui.xml" 2>/dev/null || true
+    } > "$OUT/fail_context.txt" 2>&1
+  fi
+}
+note() { echo "  [留证] $*"; echo "[留证] $*" >> "$OUT/summary.txt"; }
 
 echo "=== 智能播放器 · 真机深度验证 → $OUT ==="
 
@@ -948,4 +958,5 @@ PY
 fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
+echo "--- 结果：PASS=$PASS FAIL=$FAIL ---" >> "$OUT/summary.txt"
 [ "$FAIL" = "0" ]
