@@ -22,6 +22,7 @@ APK="${1:-publish-download/智能播放器.apk}"
 HOST_IP="${HOST_IP:-172.17.0.1}"
 PORT="${PORT:-8088}"
 FIX="${FIX_DIR:-dev-tools/arm64-ci/fixture}"
+HTTP_LOG="${HTTP_LOG:-}"
 OUT="device-verify-deep-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 PASS=0; FAIL=0
@@ -201,29 +202,54 @@ PY
     tap ui_08_vod_entry "本地测试源"
   fi
   if wait_for ui_08_vod_list "测试视频A" 25; then
+    HITS0=0
+    if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then HITS0=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true); fi
     tap ui_08_vod_list "测试视频A"
-    sleep 10
+    sleep 8
     dump ui_08_player
     shot 07_player
-    if has ui_08_player "暂停"; then
-      ok "点播起播成功（播放页出现「暂停」控制）"
-    elif has ui_08_player "正在起播"; then
-      sleep 6; dump ui_08_player; shot 07_player
-      has ui_08_player "暂停" && ok "点播起播成功（等待后进入播放）" || bad "点播长时间停留在「正在起播」"
+    # 硬判定：播放进度必须真的在走（出现 00:01~00:09 的进度时间），
+    # 仅「暂停按钮存在」不算起播（起播失败/转圈时按钮也在，v1 假阳性教训）。
+    PROGRESS=""
+    for i in $(seq 1 12); do
+      PROGRESS=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' | grep -E '^00:0[1-9]$' | head -1)
+      [ -n "$PROGRESS" ] && break
+      sleep 2; dump ui_08_player
+    done
+    shot 07b_player_progress
+    if [ -n "$PROGRESS" ]; then
+      ok "点播起播成功（播放进度在走：$PROGRESS）"
     else
-      bad "点播未进入播放页（未见「暂停」控制）"
+      bad "点播未真正起播（进度停在 00:00；见 07b_player_progress.png / 03_logcat_play_full.txt）"
+    fi
+    adb logcat -d -t 1500 > "$OUT/03_logcat_play_full.txt" 2>/dev/null || true
+    if grep -qE "Playback error|ExoPlayerImplInternal: Playback error|UnknownHostException|Cleartext.*not permitted" "$OUT/03_logcat_play_full.txt"; then
+      bad "播放器日志出现 Playback error（见 03_logcat_play_full.txt）"
+    else
+      ok "播放器日志无 Playback error"
+    fi
+    if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+      HITS1=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true)
+      if [ "${HITS1:-0}" -gt "${HITS0:-0}" ]; then
+        ok "本地媒体服务器收到 test.mp4 请求（真实取流）"
+      else
+        bad "本地媒体服务器未收到 test.mp4 请求（未真实取流）"
+      fi
+    else
+      note "未提供 HTTP_LOG，跳过取流请求计数"
     fi
     has ui_08_player "播放失败" && bad "播放页显示「播放失败」" || ok "播放页无「播放失败」提示"
+    adb shell dumpsys audio > "$OUT/03_audio_play.txt" 2>/dev/null || true
     adb shell dumpsys media_session > "$OUT/03_media_session_play.txt" 2>/dev/null || true
     adb shell dumpsys power > "$OUT/03_power_play.txt" 2>/dev/null || true
-    adb logcat -d -t 600 2>/dev/null | grep -iE "media_kit|libmpv|mpv|ExoPlayer|Playback|error|Error" | tail -25 > "$OUT/03_logcat_play.txt" || true
-    sleep 3
-    shot 07b_player_after3s
+    sleep 2
+    shot 07c_player_after2s
     crash_clean 03 && ok "起播过程无崩溃/ANR" || bad "起播过程有崩溃/ANR"
 
     echo "--- 阶段 4：切后台 / 回前台 / 旋转 / 直播起播 ---"
     adb shell input keyevent 3 >/dev/null 2>&1   # HOME
     sleep 4
+    adb shell dumpsys audio > "$OUT/04_audio_bg.txt" 2>/dev/null || true
     adb shell dumpsys media_session > "$OUT/04_media_session_bg.txt" 2>/dev/null || true
     adb shell dumpsys power > "$OUT/04_power_bg.txt" 2>/dev/null || true
     PID=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')
@@ -233,11 +259,13 @@ PY
     else
       ok "切后台后无本包唤醒锁残留"
     fi
-    if grep -qi "$PKG" "$OUT/04_media_session_bg.txt" 2>/dev/null && grep -E "state=PlaybackState \{state=3|state=3\(PLAYING\)|STATE_PLAYING" "$OUT/04_media_session_bg.txt" 2>/dev/null | grep -q .; then
-      bad "切后台后存在 PLAYING 媒体会话（疑似后台外放；见 04_media_session_bg.txt）"
+    # 后台音频判定（用 dumpsys audio 的播放配置状态，media_session 在本 App 恒空，不能作证据）
+    if [ -n "${APPUID:-}" ] && grep -iE "u/pid:?${APPUID}/|uid/?pid[ :=]+${APPUID}/|uid=${APPUID}\b|\(${APPUID}\)" "$OUT/04_audio_bg.txt" 2>/dev/null | grep -qiE "state[:=](started|3)|started"; then
+      bad "切后台后本包音频仍处于 started（疑似后台外放；见 04_audio_bg.txt）"
     else
-      ok "切后台后无 PLAYING 媒体会话"
+      ok "切后台后本包无 started 音频（无后台外放）"
     fi
+    grep -iE "${APPUID:-__none__}|${PKG}" "$OUT/04_audio_bg.txt" 2>/dev/null | head -6 | sed 's/^/    /' || true
 
     adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
     sleep 5

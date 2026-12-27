@@ -5,6 +5,7 @@
   ui_helper.py has  <ui.xml> <substr>   # 任一节点 text/content-desc 含 substr → 退出 0
   ui_helper.py tap  <ui.xml> <substr>   # 打印节点中心 "x y"（优先 Button/clickable）
   ui_helper.py print <ui.xml>           # 打印全部非空节点的 bounds/文本（留证）
+  ui_helper.py times <ui.xml>           # 打印界面上的 mm:ss 时间文本
 """
 import re
 import sys
@@ -49,6 +50,14 @@ def main():
     pat = sys.argv[3]
     if cmd == "has":
         sys.exit(0 if any(pat in t for t, _, _, _ in ns) else 1)
+    if cmd == "times":
+        # 打印界面上的 mm:ss 时间文本（播放进度/总时长），用于验证进度真在走
+        seen = []
+        for t, _, _, _ in ns:
+            for m in re.findall(r"\b\d{1,2}:\d{2}\b", t):
+                seen.append(m)
+        print(" ".join(seen) if seen else "")
+        return
     if cmd == "tap":
         cands = [(t, b, c, cl) for t, b, c, cl in ns if pat in t]
         if not cands:
