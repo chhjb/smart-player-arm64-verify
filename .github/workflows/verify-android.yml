@@ -1,0 +1,87 @@
+# 智能播放器 · ARM64 原生真机自验（GitHub Actions）
+#
+# 为何需要 ARM64 原生：
+#   交付 APK 含 15 个 arm64-v8a 原生库（libflutter.so / libpython3.10.so / libmpv.so /
+#   libchaquopy_java.so 等）。在 x86_64 无 KVM 环境只能靠 libndk_translation / Houdini
+#   转译，会在 bionic FORTIFY 检查处崩溃；ARM64 原生 runner 上无需任何转译层，
+#   这些库直接原生加载，可真实验证首页渲染、导航、播放、后台音频焦点与唤醒锁。
+#
+# 用法（免费，公开仓库，无需自有手机 / 云账号）：
+#   1. 把本仓库设为 Public，将本文件放到 .github/workflows/verify-android.yml
+#   2. 确保 publish-download/智能播放器.apk 存在（或手动触发时上传 APK）
+#   3. Actions → "ARM64 真机自验" → Run workflow，完成后在 Artifacts 下载截图与日志
+#
+# 依赖：GitHub 免费提供的 ubuntu-24.04-arm（4 vCPU ARM64 原生，公开仓库免费 GA）。
+# 不改 App、不内置源、不申请存储权限、不向第三方上传数据，仅跑 adb 系统层判定。
+name: ARM64 真机自验
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_path:
+        description: 'APK 路径（相对仓库根）'
+        required: false
+        default: 'publish-download/智能播放器.apk'
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 adb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq android-tools-adb
+          adb version
+
+      - name: 准备 binderfs（ReDroid 内核依赖）
+        run: |
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder || true
+          sudo mkdir -p /dev/binderfs
+          sudo mount -t binder binder /dev/binderfs || true
+          ls -la /dev/binderfs
+
+      - name: 启动 ARM64 原生 ReDroid（Android 12，无转译层）
+        run: |
+          docker pull redroid/redroid:12.0.0-latest
+          docker run -itd --rm --privileged \
+            --name redroid \
+            -v "$PWD/.redroid-data:/data" \
+            -p 5555:5555 \
+            redroid/redroid:12.0.0-latest \
+            androidboot.use_memfd=1 \
+            androidboot.redroid_width=720 \
+            androidboot.redroid_height=1280 \
+            androidboot.redroid_dpi=320 \
+            androidboot.redroid_gpu_mode=guest
+          echo "== 确认无转译桥（应为空）=="
+          docker exec redroid getprop ro.dalvik.vm.native.bridge || true
+
+      - name: 等待 Android 开机完成（sys.boot_completed）
+        run: |
+          for i in $(seq 1 90); do
+            V=$(adb connect 127.0.0.1:5555 2>/dev/null && \
+                timeout 5 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$V" = "1" ]; then echo "boot_completed=1"; exit 0; fi
+            sleep 2
+          done
+          echo "开机超时"; adb -s 127.0.0.1:5555 logcat -d -t 200 | tail -50; exit 1
+
+      - name: 运行一键真机自检（全流程）
+        run: |
+          bash dev-tools/device-verify.sh "${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}"
+
+      - name: 留证（截图 + 日志 + dumpsys 上传为 Artifact）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: device-verify-evidence
+          path: |
+            device-verify-*/
+          if-no-files-found: warn
+
+      - name: 清理容器
+        if: always()
+        run: docker rm -f redroid || true
