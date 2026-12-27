@@ -158,29 +158,50 @@ PY
   dump ui_05_home_injected
 
   tap ui_05_home_injected "Tab 3 of 5"
+  if wait_for ui_06_vod_entry "本地测试源" 8; then
+    ok "点播入口卡片显示注入的配置（配置持久化读取正常）"
+  else
+    bad "点播入口卡片未显示注入的配置"
+  fi
+  tap ui_06_vod_entry "本地测试源"
   if wait_for ui_06_vod_loaded "测试视频A" 25; then
     ok "点播列表加载出测试视频（远程 py 蜘蛛 + 本地 HTTP fixture 链路通）"
   else
     bad "点播列表未加载出测试视频"
-    note "留证: $OUT/06_vod_loaded.xml / 05_vod_loaded.png / logcat_vod.txt"
+    note "留证: $OUT/ui_06_vod_loaded.xml / 05_vod_loaded.png / 02_logcat_vod.txt"
   fi
   shot 05_vod_loaded
-  adb logcat -d -t 800 > "$OUT/02_logcat_vod.txt" 2>/dev/null || true
-  grep -iE "python|chaquopy|pyInvoke|spider|PySpider|建议|error|Error|Exception" "$OUT/02_logcat_vod.txt" | tail -30 > "$OUT/02_logcat_vod_err.txt" 2>/dev/null || true
+  adb logcat -d -t 1200 > "$OUT/02_logcat_vod.txt" 2>/dev/null || true
+  grep -iE "python|chaquopy|pyInvoke|spider|PySpider|error|Error|Exception" "$OUT/02_logcat_vod.txt" | tail -30 > "$OUT/02_logcat_vod_err.txt" 2>/dev/null || true
 
-  # 直播列表
-  tap ui_06_vod_loaded "Tab 4 of 5"
+  # 返回入口页，进直播
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_06b_back_main
+  tap ui_06b_back_main "Tab 4 of 5"
+  if wait_for ui_07_live_entry "本地直播" 8; then
+    ok "直播入口卡片显示注入的配置"
+  else
+    bad "直播入口卡片未显示注入的配置"
+  fi
+  tap ui_07_live_entry "本地直播"
   if wait_for ui_07_live_loaded "测试频道一" 12; then
     ok "直播频道列表加载出测试频道（本地 M3U 链路通）"
   else
     bad "直播频道列表未加载出测试频道"
   fi
   shot 06_live_loaded
+  crash_clean 02 && ok "阶段 2 无崩溃/ANR" || bad "阶段 2 有崩溃/ANR"
 
-  # =====================================================================
   echo "--- 阶段 3：点播起播 ---"
-  if has ui_06_vod_loaded "测试视频A"; then
-    tap ui_06_vod_loaded "测试视频A"
+  # 回入口页 → 点播 → 点视频卡片（直接进播放页）
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_08_back_main
+  tap ui_08_back_main "Tab 3 of 5"
+  if wait_for ui_08_vod_entry "本地测试源" 8; then
+    tap ui_08_vod_entry "本地测试源"
+  fi
+  if wait_for ui_08_vod_list "测试视频A" 25; then
+    tap ui_08_vod_list "测试视频A"
     sleep 10
     dump ui_08_player
     shot 07_player
@@ -200,7 +221,7 @@ PY
     shot 07b_player_after3s
     crash_clean 03 && ok "起播过程无崩溃/ANR" || bad "起播过程有崩溃/ANR"
 
-    echo "--- 阶段 4：切后台 / 回前台 / 旋转 / 杀进程重启 ---"
+    echo "--- 阶段 4：切后台 / 回前台 / 旋转 / 直播起播 ---"
     adb shell input keyevent 3 >/dev/null 2>&1   # HOME
     sleep 4
     adb shell dumpsys media_session > "$OUT/04_media_session_bg.txt" 2>/dev/null || true
@@ -237,6 +258,37 @@ PY
     adb shell settings put system user_rotation 0 >/dev/null 2>&1 || true
     sleep 3
     crash_clean 04 && ok "旋转/回前台过程无崩溃/ANR" || bad "旋转/回前台过程有崩溃/ANR"
+    # 回入口页并做直播起播
+    adb shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 1
+    adb shell input keyevent 4 >/dev/null 2>&1 || true
+    sleep 2
+    adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1; sleep 3
+    dump ui_09b_main
+    tap ui_09b_main "Tab 4 of 5"
+    if wait_for ui_09c_live_entry "本地直播" 8; then
+      tap ui_09c_live_entry "本地直播"
+      if wait_for ui_09d_live_list "测试频道一" 12; then
+        tap ui_09d_live_list "测试频道一"
+        sleep 9
+        dump ui_09e_live_player
+        shot 07c_live_player
+        if has ui_09e_live_player "播放失败"; then
+          bad "直播起播显示「播放失败」"
+        elif has ui_09e_live_player "暂停" || has ui_09e_live_player "播放"; then
+          ok "直播起播成功（进入播放器控制）"
+        else
+          note "直播播放页语义未识别，见截图 07c_live_player.png"
+        fi
+        crash_clean 04b && ok "直播起播无崩溃/ANR" || bad "直播起播有崩溃/ANR"
+        adb shell input keyevent 3 >/dev/null 2>&1; sleep 3
+        adb shell dumpsys media_session > "$OUT/04b_media_session_livebg.txt" 2>/dev/null || true
+      else
+        bad "直播列表二次进入失败"
+      fi
+    else
+      bad "直播入口卡片二次进入失败"
+    fi
     adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
   else
     bad "跳过起播：点播列表未加载"
@@ -248,16 +300,29 @@ PY
   sleep 6
   dump ui_10_restart_home
   tap ui_10_restart_home "Tab 3 of 5"
-  if wait_for ui_11_restart_vod "测试视频A" 20; then
-    ok "杀进程重启后点播配置仍生效、列表仍可加载"
+  if wait_for ui_11_restart_vod_entry "本地测试源" 8; then
+    tap ui_11_restart_vod_entry "本地测试源"
+    if wait_for ui_11_restart_vod "测试视频A" 25; then
+      ok "杀进程重启后点播配置仍生效、列表仍可加载"
+    else
+      bad "杀进程重启后点播列表丢失"
+    fi
   else
-    bad "杀进程重启后点播列表丢失"
+    bad "杀进程重启后点播入口卡片丢失"
   fi
-  tap ui_11_restart_vod "Tab 4 of 5"
-  if wait_for ui_12_restart_live "测试频道一" 10; then
-    ok "杀进程重启后直播频道列表仍在"
+  # 返回入口页 → 直播
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_11b_restart_main
+  tap ui_11b_restart_main "Tab 4 of 5"
+  if wait_for ui_12_restart_live_entry "本地直播" 8; then
+    tap ui_12_restart_live_entry "本地直播"
+    if wait_for ui_12_restart_live "测试频道一" 12; then
+      ok "杀进程重启后直播频道列表仍在"
+    else
+      bad "杀进程重启后直播频道列表丢失"
+    fi
   else
-    bad "杀进程重启后直播频道列表丢失"
+    bad "杀进程重启后直播入口卡片丢失"
   fi
   shot 10_restart_live
   crash_clean 05 && ok "重启后流程无崩溃/ANR" || bad "重启后流程有崩溃/ANR"
