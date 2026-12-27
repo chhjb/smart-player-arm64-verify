@@ -902,17 +902,23 @@ PY
   if has ui_17_settings "点播配置"; then
     tap ui_17_settings "点播配置"
     if wait_for ui_17_cfg "设置 / 配置管理" 10; then
-      # 顶部「设置 / 配置管理」按钮进入配置标签（与底部 Tab 等价）
-      tap ui_17_cfg "设置 / 配置管理"
-      if wait_for ui_17_cfg2 "已保存的配置" 10; then
-        dump ui_17_cfg2
+      # 进入即为「配置」标签（openSettings）：说明表单在上、已保存配置列表在下，
+      # 需向下滚动直到列表进入语义树。
+      for i in 1 2 3 4 5; do
+        dump ui_17_cfg
+        if has ui_17_cfg "已保存的配置"; then break; fi
+        adb shell input swipe 360 900 360 300 300 >/dev/null 2>&1
+        sleep 1
+      done
+      dump ui_17_cfg
+      if has ui_17_cfg "已保存的配置"; then
         shot 17_cfg_hidden
-        if has ui_17_cfg2 "地址已隐藏" && has ui_17_cfg2 "显示完整地址" && ! has ui_17_cfg2 "$PORT"; then
+        if has ui_17_cfg "地址已隐藏" && has ui_17_cfg "显示完整地址" && ! has ui_17_cfg "$PORT"; then
           ok "配置列表默认隐藏地址（无端口 $PORT 明文，提供眼睛按钮）"
         else
-          bad "配置列表地址默认未隐藏（见 ui_17_cfg2.xml）"
+          bad "配置列表地址默认未隐藏（见 ui_17_cfg.xml）"
         fi
-        tap ui_17_cfg2 "显示完整地址"
+        tap ui_17_cfg "显示完整地址"
         sleep 1
         dump ui_17_cfg_shown
         shot 17_cfg_shown
@@ -931,7 +937,7 @@ PY
         fi
         crash_clean 10 && ok "配置地址隐藏流程无崩溃/ANR" || bad "配置地址隐藏流程有崩溃/ANR"
       else
-        bad "点播配置页未显示已保存配置（见 ui_17_cfg2.xml）"
+        bad "点播配置页未显示已保存配置列表（滚动后仍无，见 ui_17_cfg.xml）"
       fi
     else
       bad "点播配置页未打开（见 ui_17_cfg.xml）"
