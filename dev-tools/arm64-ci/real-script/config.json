@@ -1,0 +1,8 @@
+{
+  "sites": [
+    {"key": "uastr", "name": "UA对照站", "type": 3,
+     "api": "http://__HOST__:8089/ua_spider.py", "searchable": 1, "quickSearch": 1},
+    {"key": "yzc", "name": "月之祠", "type": 3,
+     "api": "http://__HOST__:8089/yuezhici.py", "searchable": 1, "quickSearch": 1}
+  ]
+}

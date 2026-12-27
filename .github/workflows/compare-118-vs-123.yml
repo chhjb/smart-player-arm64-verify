@@ -1,0 +1,163 @@
+# ARM64 原生真机深度验证（配置注入 → 点播/直播加载 → 起播 → 后台 → 旋转 → 重启持久化）
+#
+# 依赖：ubuntu-24.04-arm（4vCPU ARM64 原生，公开仓库免费）；fixture 为本地测试源
+#（spider.py / live.m3u / test.mp4），仅自验用，不随 App 分发。
+name: 118 vs 123 同机对照（UA 回归定位）
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deep:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 adb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq android-tools-adb python3-pil
+          adb version
+
+      - name: 准备 binderfs
+        run: |
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder || true
+          sudo mkdir -p /dev/binderfs
+          sudo mount -t binder binder /dev/binderfs || true
+          sudo sysctl -w kernel.pid_max=32768
+          ls -la /dev/binderfs
+
+      - name: 拉取 ARM64 原生 ReDroid 镜像（Android 12，无转译层）
+        run: |
+          uname -a
+          docker pull redroid/redroid:12.0.0_64only-latest
+
+      - name: 启动 ReDroid 并等待开机（极简启动 + 每次全新容器重试）
+        run: |
+          D=127.0.0.1:5555
+          start_container() {
+            docker rm -f redroid >/dev/null 2>&1 || true
+            sleep 2
+            # CI 一次性使用：不挂宿主 /data、不分配 tty（避免宿主 fs/tty 干扰 Android init），
+            # 每次重试都是全新容器。
+            docker run -d --rm --privileged --name redroid \
+              -p 5555:5555 \
+              redroid/redroid:12.0.0_64only-latest \
+              androidboot.use_memfd=1 androidboot.redroid_width=720 \
+              androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
+              androidboot.redroid_gpu_mode=guest >/dev/null
+            sleep 2
+            echo "native.bridge=$(docker exec redroid getprop ro.dalvik.vm.native.bridge 2>/dev/null || true)"
+          }
+          for attempt in 1 2 3; do
+            echo "=== 启动尝试 $attempt ==="
+            start_container
+            ok=0
+            for i in $(seq 1 45); do
+              BC=$(docker exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [ "$BC" = "1" ]; then
+                echo "boot_completed=1 (attempt $attempt, round $i)"
+                break
+              fi
+              sleep 2
+            done
+            if [ "$BC" = "1" ]; then
+              for target in "$D" "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' redroid 2>/dev/null):5555"; do
+                [ -z "$target" ] && continue
+                adb disconnect "$target" >/dev/null 2>&1 || true
+                OUT=$(adb connect "$target" 2>&1 | tr -d '\r' || true)
+                echo "  adb connect $target -> $OUT"
+                if timeout 8 adb -s "$target" shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then
+                  echo "ADB_TARGET=$target" >> "$GITHUB_ENV"
+                  echo "adb 已连接 $target"
+                  timeout 5 adb -s "$target" shell getprop ro.build.version.release || true
+                  ok=1; break
+                fi
+              done
+              [ "$ok" = "1" ] && exit 0
+            fi
+            echo "尝试 $attempt 未就绪（boot_completed='$BC'）；诊断："
+            docker exec redroid sh -c 'getprop init.svc.zygote; getprop init.svc.bootanim; getprop init.svc.adbd; ps -A 2>/dev/null | head -20' 2>&1 || true
+            echo "-- mounts(data/binder) --"
+            docker exec redroid sh -c 'cat /proc/mounts 2>/dev/null | grep -E " /data |binder" | head -8' 2>&1 || true
+            echo "-- dmesg tail --"
+            docker exec redroid sh -c 'dmesg 2>/dev/null | tail -25' 2>&1 || true
+            echo "-- container logs --"
+            docker logs redroid --tail 25 2>&1 || true
+          done
+          echo "[FAIL] 3 次全新容器均未完成开机"
+          exit 1
+
+      - name: 设备网络诊断（留证）
+        run: |
+          D="${ADB_TARGET:-127.0.0.1:5555}"
+          echo "ADB_TARGET=$D"
+          echo "== ip addr / route =="
+          adb -s $D shell 'ip addr; ip route' 2>&1 | head -30 || true
+          echo "== airplane =="
+          adb -s $D shell 'settings get global airplane_mode_on' || true
+          echo "== ping 网关 =="
+          adb -s $D shell 'ping -c 2 -W 2 8.8.8.8' 2>&1 | tail -4 || true
+          echo "== connectivity 摘要 =="
+          adb -s $D shell 'dumpsys connectivity' 2>&1 | grep -iE "NetworkAgentInfo|Active default|mDefaultRequest|VALIDATED|INTERNET" | head -20 || true
+          echo "== dns =="
+          adb -s $D shell 'getprop | grep -iE "dns|net\."' 2>&1 | head -20 || true
+
+      - name: 给容器补 DNS（redroid eth0 默认 DnsAddresses 为空）
+        run: |
+          D="${ADB_TARGET:-127.0.0.1:5555}"
+          adb -s $D root || true
+          sleep 2
+          adb -s $D wait-for-device || true
+          NETID=$(adb -s $D shell 'dumpsys connectivity' 2>/dev/null | grep -m1 -i "Active default network" | grep -oE '[0-9]+' || true)
+          echo "netId=$NETID"
+          if [ -n "$NETID" ]; then
+            adb -s $D shell "ndc resolver setnetdns $NETID '' 8.8.8.8 1.1.1.1" 2>&1 || true
+            adb -s $D shell "ndc resolver flushnet $NETID" 2>&1 || true
+          fi
+          echo "== 解析验证（ping 域名）=="
+          adb -s $D shell 'ping -c 1 -W 3 www.google.com' 2>&1 | tail -3 || true
+          echo "== DnsAddresses =="
+          adb -s $D shell 'dumpsys connectivity' 2>&1 | grep -m2 -oE "DnsAddresses: \[[^]]*\]" || true
+
+      - name: 起对照服务 + 跑 118/123 同机对照
+        run: |
+          GW=$(ip -4 addr show docker0 | grep -oP 'inet \K[\d.]+' | head -1)
+          echo "docker0 网关=$GW"
+          rm -rf /tmp/real-script && cp -r dev-tools/arm64-ci/real-script /tmp/real-script
+          sed -i "s/__HOST__/$GW/g" /tmp/real-script/config.json /tmp/real-script/ua_spider.py
+          if grep -rq "__HOST__" /tmp/real-script --include='*.py' --include='*.json'; then
+            echo "[FAIL] 渲染后仍含 __HOST__"; exit 1
+          fi
+          nohup python3 dev-tools/arm64-ci/real-script/serve_api.py /tmp/real-script 8089 > /tmp/ua_api.log 2>&1 &
+          sleep 2
+          echo "== 本地 API 自检（浏览器UA应200，自定义UA应403）=="
+          curl -sS -m 5 -o /dev/null -w "DEFAULT_UA -> HTTP=%{http_code}\n" -A "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" "http://127.0.0.1:8089/api/list"
+          curl -sS -m 5 -o /dev/null -w "CUSTOM_UA  -> HTTP=%{http_code}\n" -A "CUSTOM-SPIDER-UA" "http://127.0.0.1:8089/api/list"
+          echo "== 容器 → 宿主可达性 =="
+          sudo docker exec redroid sh -c "printf 'GET /config.json HTTP/1.0\r\nHost: x\r\n\r\n' | /system/bin/toybox nc -w 3 $GW 8089" | head -8 || true
+          echo "== 开始同机对照 =="
+          HOST_IP="$GW" ADB_DEVICE="${ADB_TARGET:-127.0.0.1:5555}" bash dev-tools/device-compare-ua.sh
+
+      - name: 收集运行时日志
+        if: always()
+        run: |
+          mkdir -p deep-runtime
+          cp /tmp/ua_api.log deep-runtime/ua_api.log 2>/dev/null || true
+          sudo docker logs redroid --tail 100 > deep-runtime/redroid.log 2>&1 || true
+          ls -la deep-runtime 2>/dev/null || true
+
+      - name: 上传证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare-ua-evidence
+          path: |
+            device-compare-ua-*/
+            deep-runtime/
+          if-no-files-found: warn
+
+      - name: 清理容器
+        if: always()
+        run: docker rm -f redroid || true
