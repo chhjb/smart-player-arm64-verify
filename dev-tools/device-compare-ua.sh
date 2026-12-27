@@ -39,10 +39,21 @@ open("$OUT/prefs_shared.json","w",encoding="utf-8").write(json.dumps(prefs,ensur
 PY
 python3 "$OUT/prefs.json"
 
+adb root >/dev/null 2>&1 || true
+sleep 2
+adb wait-for-device >/dev/null 2>&1 || true
+if adb shell id 2>/dev/null | tr -d '\r' | grep -q "uid=0"; then
+  ok "adb root 可用（可写入私有配置）"
+else
+  bad "adb root 不可用，无法注入配置"; exit 1
+fi
+
 run_ver() {
   local apk="$1" tag="$2"
   echo "--- 安装并验证 $tag ($apk) ---"
   adb install -r "$apk" >/dev/null 2>&1 || { bad "$tag 安装失败"; return 1; }
+  adb root >/dev/null 2>&1 || true
+  sleep 1
   # 重新注入同一份 prefs
   local DIR="/data/user/0/$PKG/app_flutter"
   adb push "$OUT/prefs_shared.json" /data/local/tmp/sp.json >/dev/null 2>&1
