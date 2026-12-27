@@ -28,63 +28,64 @@ jobs:
           sudo sysctl -w kernel.pid_max=32768
           ls -la /dev/binderfs
 
-      - name: 起 ARM64 原生 ReDroid（Android 12，无转译层）
+      - name: 拉取 ARM64 原生 ReDroid 镜像（Android 12，无转译层）
         run: |
           docker pull redroid/redroid:12.0.0-latest
-          docker run -itd --rm --privileged --name redroid \
-            -v "$PWD/.redroid-data:/data" -p 5555:5555 \
-            redroid/redroid:12.0.0-latest \
-            androidboot.use_memfd=1 androidboot.redroid_width=720 \
-            androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
-            androidboot.redroid_gpu_mode=guest
-          echo "native.bridge=$(docker exec redroid getprop ro.dalvik.vm.native.bridge || true)"
 
-      - name: 等开机（docker exec 探活 + 单次长等待 + adb 双路径回退）
+      - name: 启动 ReDroid 并等待开机（极简启动 + 每次全新容器重试）
         run: |
           D=127.0.0.1:5555
-          sudo docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'
-          CID=$(sudo docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' redroid || true)
-          echo "container_ip=$CID"
-          for attempt in 1 2; do
-            echo "=== 开机等待 attempt $attempt（最多 5 分钟，不中途重启） ==="
-            adb kill-server >/dev/null 2>&1 || true
-            adb start-server >/dev/null 2>&1 || true
-            for i in $(seq 1 150); do
-              BC=$(sudo docker exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+          start_container() {
+            docker rm -f redroid >/dev/null 2>&1 || true
+            sleep 2
+            # CI 一次性使用：不挂宿主 /data、不分配 tty（避免宿主 fs/tty 干扰 Android init），
+            # 每次重试都是全新容器。
+            docker run -d --rm --privileged --name redroid \
+              -p 5555:5555 \
+              redroid/redroid:12.0.0-latest \
+              androidboot.use_memfd=1 androidboot.redroid_width=720 \
+              androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
+              androidboot.redroid_gpu_mode=guest >/dev/null
+            sleep 2
+            echo "native.bridge=$(docker exec redroid getprop ro.dalvik.vm.native.bridge 2>/dev/null || true)"
+          }
+          for attempt in 1 2 3; do
+            echo "=== 启动尝试 $attempt ==="
+            start_container
+            ok=0
+            for i in $(seq 1 45); do
+              BC=$(docker exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
               if [ "$BC" = "1" ]; then
-                echo "boot_completed=1 (docker exec, attempt $attempt, round $i)"
-                for target in "$D" "$CID:5555"; do
-                  [ -z "$target" ] && continue
-                  adb disconnect "$target" >/dev/null 2>&1 || true
-                  OUT=$(adb connect "$target" 2>&1 | tr -d '\r' || true)
-                  echo "  adb connect $target -> $OUT"
-                  if timeout 8 adb -s "$target" shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then
-                    echo "ADB_TARGET=$target" >> "$GITHUB_ENV"
-                    echo "adb 已连接 $target"
-                    timeout 5 adb -s "$target" shell getprop ro.build.version.release || true
-                    exit 0
-                  fi
-                done
-                echo "  boot_completed=1 但 adb 连接未就绪，继续等待重试"
-              fi
-              if [ $((i % 20)) -eq 0 ]; then
-                echo "  [attempt $attempt round $i] boot_completed='$BC' 重连 adb"
-                adb disconnect "$D" >/dev/null 2>&1 || true
-                adb connect "$D" >/dev/null 2>&1 | tail -1 || true
-                sudo docker exec redroid sh -c 'getprop init.svc.bootanim; getprop init.svc.adbd; ps -A 2>/dev/null | grep -E "system_server|adbd" | head -4' 2>/dev/null || true
+                echo "boot_completed=1 (attempt $attempt, round $i)"
+                break
               fi
               sleep 2
             done
-            echo "尝试 $attempt 超时；诊断："
-            sudo docker exec redroid sh -c 'getprop sys.boot_completed; getprop init.svc.bootanim; getprop init.svc.adbd; uptime; ps -A 2>/dev/null | grep -E "system_server|adbd|zygote" | head -5' 2>&1 || true
-            ss -lnt 2>/dev/null | grep -E '5555' || true
-            adb devices || true
-            sudo docker logs redroid --tail 40 2>&1 | tail -40 || true
-            if [ "$attempt" = "1" ]; then
-              sudo docker restart redroid >/dev/null 2>&1 || true
-              sleep 10
+            if [ "$BC" = "1" ]; then
+              for target in "$D" "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' redroid 2>/dev/null):5555"; do
+                [ -z "$target" ] && continue
+                adb disconnect "$target" >/dev/null 2>&1 || true
+                OUT=$(adb connect "$target" 2>&1 | tr -d '\r' || true)
+                echo "  adb connect $target -> $OUT"
+                if timeout 8 adb -s "$target" shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then
+                  echo "ADB_TARGET=$target" >> "$GITHUB_ENV"
+                  echo "adb 已连接 $target"
+                  timeout 5 adb -s "$target" shell getprop ro.build.version.release || true
+                  ok=1; break
+                fi
+              done
+              [ "$ok" = "1" ] && exit 0
             fi
+            echo "尝试 $attempt 未就绪（boot_completed='$BC'）；诊断："
+            docker exec redroid sh -c 'getprop init.svc.zygote; getprop init.svc.bootanim; getprop init.svc.adbd; ps -A 2>/dev/null | head -20' 2>&1 || true
+            echo "-- mounts(data/binder) --"
+            docker exec redroid sh -c 'cat /proc/mounts 2>/dev/null | grep -E " /data |binder" | head -8' 2>&1 || true
+            echo "-- dmesg tail --"
+            docker exec redroid sh -c 'dmesg 2>/dev/null | tail -25' 2>&1 || true
+            echo "-- container logs --"
+            docker logs redroid --tail 25 2>&1 || true
           done
+          echo "[FAIL] 3 次全新容器均未完成开机"
           exit 1
 
       - name: 设备网络诊断（留证）
