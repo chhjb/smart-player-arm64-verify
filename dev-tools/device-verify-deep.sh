@@ -406,15 +406,21 @@ PY
       bad "回前台失败（前台 Activity 不是本包）"
     fi
     shot 08_foreground_again
-    show_ctrl ui_08b_fg_player "暂停"
-    T_FG1=$(time_first ui_08b_fg_player)
+    adb shell dumpsys audio > "$OUT/04_audio_fg.txt" 2>/dev/null || true
+    # 控制栏 3 秒自动隐藏 + uiautomator dump 较慢，改用帧间像素差证明视频仍在动，
+    # 配合音频状态 started 证明回前台确实自动续播（而非停在暂停帧）。
+    shot 08b_fg_a
     sleep 3
-    show_ctrl ui_08c_fg_player "暂停"
-    T_FG2=$(time_first ui_08c_fg_player)
-    if [ -n "$T_FG1" ] && [ -n "$T_FG2" ] && [ "$T_FG1" != "$T_FG2" ] && has ui_08c_fg_player "暂停"; then
-      ok "回前台后自动恢复播放（进度 $T_FG1 → $T_FG2）"
+    shot 08b_fg_b
+    FDIFF=$(python3 dev-tools/img_diff.py "$OUT/08b_fg_a.png" "$OUT/08b_fg_b.png" 2>/dev/null | tr -d '\r')
+    FG_AUDIO=0
+    if [ -n "${APPUID:-}" ] && grep -iE "u/pid:?${APPUID}/|uid/?pid[ :=]+${APPUID}/|uid=${APPUID}\b|\(${APPUID}\)" "$OUT/04_audio_fg.txt" 2>/dev/null | grep -qiE "state[:=](started|3)|started"; then
+      FG_AUDIO=1
+    fi
+    if [ -n "$FDIFF" ] && awk -v d="$FDIFF" 'BEGIN{exit !(d>1.0)}' && [ "$FG_AUDIO" = "1" ]; then
+      ok "回前台后自动恢复播放（画面帧间像素差 $FDIFF > 1.0，音频 started）"
     else
-      bad "回前台后未恢复播放（进度 $T_FG1 → $T_FG2，见 ui_08c_fg_player.xml）"
+      bad "回前台后未恢复播放（像素差 ${FDIFF:-NA}，音频 started=$FG_AUDIO，见 08b_fg_*.png / 04_audio_fg.txt）"
     fi
 
     # 旋转到横屏再回竖屏
