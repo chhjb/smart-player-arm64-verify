@@ -286,7 +286,13 @@ PY
     fi
     adb logcat -d -t 1500 > "$OUT/03_logcat_play_full.txt" 2>/dev/null || true
     if grep -qE "Playback error|ExoPlayerImplInternal: Playback error|UnknownHostException|Cleartext.*not permitted" "$OUT/03_logcat_play_full.txt"; then
-      bad "播放器日志出现 Playback error（见 03_logcat_play_full.txt）"
+      # 后端首开失败但自动回退成功（进度在走且无「播放失败」）算已恢复，单独留证不算失败
+      if [ -n "$PROGRESS" ] && ! has ui_08_player "播放失败"; then
+        ERR_LINE=$(grep -m1 -E "Playback error|UnknownHostException|Cleartext.*not permitted" "$OUT/03_logcat_play_full.txt" | tr -s ' ' | cut -c1-110)
+        note "日志出现过播放错误但已自动回退恢复（进度在走）：$ERR_LINE"
+      else
+        bad "播放器日志出现 Playback error 且未恢复（见 03_logcat_play_full.txt）"
+      fi
     else
       ok "播放器日志无 Playback error"
     fi
@@ -529,14 +535,16 @@ PY
   if wait_for ui_13_vod_entry "本地测试源" 8; then
     tap ui_13_vod_entry "本地测试源"
     if wait_for ui_13_vod_list "测试视频A" 25; then
+      adb logcat -c 2>/dev/null || true
       tap ui_13_vod_list "测试视频A"
       sleep 7
       dump ui_13_vod_playing
+      shot 11_vod_playing
+      adb logcat -d -t 1500 > "$OUT/07_logcat_stage6.txt" 2>/dev/null || true
       PV1=$(time_first ui_13_vod_playing)
       sleep 3
       dump ui_13_vod_playing2
       PV2=$(time_first ui_13_vod_playing2)
-      shot 11_vod_playing
       if [ -n "$PV1" ] && [ -n "$PV2" ] && [ "$PV1" != "$PV2" ]; then
         ok "继续观看前置：点播再次起播（进度 $PV1 → $PV2）"
       else

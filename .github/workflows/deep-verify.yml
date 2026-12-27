@@ -133,7 +133,7 @@ jobs:
           if grep -rq "__HOST__" /tmp/fixture --include='*.py' --include='*.json' --include='*.m3u'; then
             echo "[FAIL] fixture 渲染后仍含 __HOST__ 占位符"; exit 1
           fi
-          (cd /tmp/fixture && nohup python3 -m http.server 8088 --bind 0.0.0.0 > /tmp/http.log 2>&1 &)
+          nohup python3 dev-tools/arm64-ci/fixture/serve.py /tmp/fixture 8088 > /tmp/http.log 2>&1 &
           sleep 2
           echo "== 渲染后的 spider.py 播放地址 =="
           grep -n "BASE\|vod_play_url" /tmp/fixture/spider.py | head -5
