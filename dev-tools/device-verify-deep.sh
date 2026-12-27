@@ -389,18 +389,17 @@ PY
       else
         bad "倍速面板未打开或缺少档位（见 ui_08_speed_sheet.xml）"
       fi
-      if ctrl_tap ui_08_p_resumed "播放" "暂停"; then
-        TR1=$(time_first ui_08_p_resumed)
-        sleep 3
-        show_ctrl ui_08_p_resumed2 "暂停"
-        TR2=$(time_first ui_08_p_resumed2)
-        if has ui_08_p_resumed "暂停" && [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
-          ok "继续播放生效（按钮回到「暂停」且进度前进 $TR1 → $TR2）"
-        else
-          bad "继续播放未生效（进度 $TR1 → $TR2，见 ui_08_p_resumed*.xml）"
-        fi
+      # 继续播放：控制栏播放中会自动隐藏，改用帧间像素差证明画面真的在动
+      tap ui_08_speed_reset "播放"
+      sleep 2
+      shot 08c_resume_a
+      sleep 3
+      shot 08c_resume_b
+      RDIFF=$(python3 dev-tools/img_diff.py "$OUT/08c_resume_a.png" "$OUT/08c_resume_b.png" 2>/dev/null | tr -d '\r')
+      if [ -n "$RDIFF" ] && awk -v d="$RDIFF" 'BEGIN{exit !(d>1.0)}'; then
+        ok "继续播放生效（暂停后点击播放，画面帧间像素差 $RDIFF > 1.0）"
       else
-        bad "暂停后无法再点「播放」（见 ui_08_p_resumed.xml）"
+        bad "继续播放未生效（画面帧间像素差 ${RDIFF:-NA}，见 08c_resume_a/b.png）"
       fi
     else
       bad "暂停按钮点击未生效（见 ui_08_p_ctrl.xml）"
@@ -584,19 +583,19 @@ PY
         if live_btn_tap "选台" ui_10_live_sheet; then
           sleep 1
           dump ui_10_live_sheet
-          if has ui_10_live_sheet "搜索·拼音首字母" && has ui_10_live_sheet "测试频道二"; then
-            ok "选台浮层打开（含搜索框与频道列表）"
+          if has ui_10_live_sheet "选台" && has ui_10_live_sheet "测试频道二" && has ui_10_live_sheet "最近观看"; then
+            ok "选台浮层打开（含分组栏与频道列表）"
             shot 07e_live_sheet
             adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
             dump ui_10_live_sheet_closed
-            if has ui_10_live_sheet_closed "Back" && ! has ui_10_live_sheet_closed "搜索·拼音首字母" \
+            if has ui_10_live_sheet_closed "Back" && ! has ui_10_live_sheet_closed "最近观看" \
               && ! has ui_10_live_sheet_closed "Tab 1 of 2" && ! has ui_10_live_sheet_closed "Tab 1 of 5"; then
               ok "返回键先关闭选台浮层（仍停留在直播播放页）"
             else
               bad "返回键未关闭浮层或误退出播放页（见 ui_10_live_sheet_closed.xml）"
             fi
           else
-            bad "选台浮层未显示频道列表（见 ui_10_live_sheet.xml）"
+            bad "选台浮层未显示分组栏/频道列表（见 ui_10_live_sheet.xml）"
           fi
         else
           bad "直播控制栏未找到「选台」按钮"
