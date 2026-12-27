@@ -104,14 +104,24 @@ jobs:
 
       - name: 起本地测试源 + 跑深度验证
         run: |
-          (cd dev-tools/arm64-ci/fixture && nohup python3 -m http.server 8088 --bind 0.0.0.0 > /tmp/http.log 2>&1 &)
-          sleep 2
           GW=$(ip -4 addr show docker0 | grep -oP 'inet \K[\d.]+' | head -1)
           echo "docker0 网关=$GW"
+          # fixture 里的 spider.py 是 App 运行时从 HTTP 拉取的，必须先把占位符
+          # 替换成设备可达的宿主 IP；否则 media 地址是 http://__HOST__:8088/...
+          # 会 DNS NXDOMAIN（和 App 无关）。复制到 /tmp 渲染，仓库内保留占位符。
+          rm -rf /tmp/fixture && cp -r dev-tools/arm64-ci/fixture /tmp/fixture
+          sed -i "s/__HOST__/$GW/g" /tmp/fixture/config.json /tmp/fixture/spider.py /tmp/fixture/live.m3u
+          if grep -rq "__HOST__" /tmp/fixture --include='*.py' --include='*.json' --include='*.m3u'; then
+            echo "[FAIL] fixture 渲染后仍含 __HOST__ 占位符"; exit 1
+          fi
+          (cd /tmp/fixture && nohup python3 -m http.server 8088 --bind 0.0.0.0 > /tmp/http.log 2>&1 &)
+          sleep 2
+          echo "== 渲染后的 spider.py 播放地址 =="
+          grep -n "BASE\|vod_play_url" /tmp/fixture/spider.py | head -5
           echo "== 容器 → 宿主可达性探测 =="
           sudo docker exec redroid sh -c "printf 'GET /config.json HTTP/1.0\r\nHost: x\r\n\r\n' | /system/bin/toybox nc -w 3 $GW 8088" | head -8 || true
           echo "== 开始深度验证 =="
-          HTTP_LOG=/tmp/http.log HOST_IP="$GW" ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify-deep.sh "publish-download/智能播放器.apk"
+          HTTP_LOG=/tmp/http.log HOST_IP="$GW" FIX_DIR=/tmp/fixture ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify-deep.sh "publish-download/智能播放器.apk"
 
       - name: 收集运行时日志
         if: always()

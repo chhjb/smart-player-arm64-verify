@@ -87,6 +87,8 @@ adb install "$APK" > "$OUT/01_install.log" 2>&1
 if grep -qi "Success" "$OUT/01_install.log"; then ok "全新安装成功（旧数据已清空）"; else
   bad "全新安装失败：$(tail -3 "$OUT/01_install.log" | tr '\n' ' ')"; echo "--- 结果：PASS=$PASS FAIL=$FAIL ---"; exit 1
 fi
+# 跳过系统首次沉浸全屏提示（「Viewing full screen」），否则语义树被系统弹窗遮住
+adb shell settings put secure immersive_mode_confirmations confirmed >/dev/null 2>&1 || true
 adb logcat -c 2>/dev/null || true
 adb logcat -c -b crash 2>/dev/null || true
 adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
@@ -297,19 +299,45 @@ PY
     if wait_for ui_09c_live_entry "本地直播" 8; then
       tap ui_09c_live_entry "本地直播"
       if wait_for ui_09d_live_list "测试频道一" 12; then
+        LIVE_HITS0=0
+        if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then LIVE_HITS0=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true); fi
+        adb logcat -c 2>/dev/null || true
         tap ui_09d_live_list "测试频道一"
         sleep 9
         dump ui_09e_live_player
+        # 首次进入沉浸全屏可能弹出系统「Viewing full screen」提示遮挡语义树，先点掉再取
+        if has ui_09e_live_player "GOT IT"; then
+          tap ui_09e_live_player "GOT IT"
+          sleep 2
+          dump ui_09e_live_player
+        fi
         shot 07c_live_player
+        adb logcat -d -t 800 > "$OUT/04c_logcat_live.txt" 2>/dev/null || true
         if has ui_09e_live_player "播放失败"; then
           bad "直播起播显示「播放失败」"
-        elif has ui_09e_live_player "暂停" || has ui_09e_live_player "播放"; then
-          ok "直播起播成功（进入播放器控制）"
+        elif has ui_09e_live_player "直播中" || has ui_09e_live_player "选台" || has ui_09e_live_player "暂停" || has ui_09e_live_player "播放"; then
+          ok "直播起播成功（进入直播播放控制）"
         else
-          note "直播播放页语义未识别，见截图 07c_live_player.png"
+          bad "直播播放页未识别到播放控制（见 07c_live_player.png / ui_09e_live_player.xml）"
+        fi
+        if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+          LIVE_HITS1=$(grep -c 'GET /test.mp4' "$HTTP_LOG" || true)
+          if [ "${LIVE_HITS1:-0}" -gt "${LIVE_HITS0:-0}" ]; then
+            ok "直播真实取流（HTTP 命中 /test.mp4 递增）"
+          else
+            bad "直播未真实取流（HTTP 未收到 /test.mp4）"
+          fi
+        else
+          note "未提供 HTTP_LOG，跳过直播取流请求计数"
+        fi
+        if grep -qE "Playback error|UnknownHostException|Cleartext.*not permitted" "$OUT/04c_logcat_live.txt"; then
+          bad "直播日志出现播放错误（见 04c_logcat_live.txt）"
+        else
+          ok "直播日志无播放错误"
         fi
         crash_clean 04b && ok "直播起播无崩溃/ANR" || bad "直播起播有崩溃/ANR"
         adb shell input keyevent 3 >/dev/null 2>&1; sleep 3
+        adb shell dumpsys audio > "$OUT/04b_audio_livebg.txt" 2>/dev/null || true
         adb shell dumpsys media_session > "$OUT/04b_media_session_livebg.txt" 2>/dev/null || true
       else
         bad "直播列表二次进入失败"
