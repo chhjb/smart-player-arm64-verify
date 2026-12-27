@@ -74,6 +74,29 @@ wait_for() { # $1=证据名 $2=文本 $3=轮数(每轮2秒)
   return 1
 }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+show_ctrl() { # $1=证据名 $2=期望出现的按钮文本（默认 暂停）：控制栏隐藏时点画面中心唤出
+  local tag="$1" want="${2:-暂停}"
+  dump "$tag"
+  if ! has "$tag" "$want"; then
+    adb shell input tap 360 640 >/dev/null 2>&1
+    sleep 1
+    dump "$tag"
+  fi
+}
+ctrl_tap() { # $1=证据名 $2=按钮文本 $3=点后应出现的文本（可选）；最多重试 3 次
+  local tag="$1" btn="$2" expect="${3:-}" i=0
+  while [ "$i" -lt 3 ]; do
+    i=$((i+1))
+    show_ctrl "$tag" "$btn"
+    if has "$tag" "$btn"; then
+      tap "$tag" "$btn"
+      dump "$tag"
+      if [ -z "$expect" ] || has "$tag" "$expect"; then return 0; fi
+    fi
+    sleep 1
+  done
+  return 1
+}
 crash_clean() { # $1=证据名
   adb logcat -d -b crash -t 400 > "$OUT/$1.crash.txt" 2>/dev/null || true
   if grep -qiE "FATAL EXCEPTION|ANR in $PKG" "$OUT/$1.crash.txt"; then
@@ -315,45 +338,37 @@ PY
     crash_clean 03 && ok "起播过程无崩溃/ANR" || bad "起播过程有崩溃/ANR"
 
     echo "--- 阶段 3b：暂停/继续 + 收藏 ---"
-    dump ui_08_p_ctrl
-    if ! has ui_08_p_ctrl "暂停"; then adb shell input tap 360 640 >/dev/null 2>&1; sleep 1; dump ui_08_p_ctrl; fi
-    if has ui_08_p_ctrl "暂停"; then
-      tap ui_08_p_ctrl "暂停"
-      sleep 1
-      dump ui_08_p_paused
-      TP1=$(time_first ui_08_p_paused)
+    if ctrl_tap ui_08_p_ctrl "暂停" "播放"; then
       sleep 3
       dump ui_08_p_paused2
+      TP1=$(time_first ui_08_p_ctrl)
       TP2=$(time_first ui_08_p_paused2)
-      if has ui_08_p_paused "播放" && [ -n "$TP1" ] && [ "$TP1" = "$TP2" ]; then
+      if has ui_08_p_ctrl "播放" && [ -n "$TP1" ] && [ -n "$TP2" ] && [ "$TP1" = "$TP2" ]; then
         ok "暂停生效（按钮切为「播放」且进度冻结 $TP1 = $TP2）"
       else
-        bad "暂停未生效（按钮/进度 $TP1 → $TP2，见 ui_08_p_paused*.xml）"
+        bad "暂停未生效（按钮/进度 $TP1 → $TP2，见 ui_08_p_ctrl.xml / ui_08_p_paused2.xml）"
       fi
-      tap ui_08_p_paused2 "播放"
-      sleep 3
-      dump ui_08_p_resumed
-      TR1=$(time_first ui_08_p_resumed)
-      sleep 3
-      dump ui_08_p_resumed2
-      TR2=$(time_first ui_08_p_resumed2)
-      if has ui_08_p_resumed "暂停" && [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
-        ok "继续播放生效（按钮回到「暂停」且进度前进 $TR1 → $TR2）"
+      if ctrl_tap ui_08_p_resumed "播放" "暂停"; then
+        TR1=$(time_first ui_08_p_resumed)
+        sleep 3
+        show_ctrl ui_08_p_resumed2 "暂停"
+        TR2=$(time_first ui_08_p_resumed2)
+        if has ui_08_p_resumed "暂停" && [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
+          ok "继续播放生效（按钮回到「暂停」且进度前进 $TR1 → $TR2）"
+        else
+          bad "继续播放未生效（进度 $TR1 → $TR2，见 ui_08_p_resumed*.xml）"
+        fi
       else
-        bad "继续播放未生效（进度 $TR1 → $TR2，见 ui_08_p_resumed*.xml）"
+        bad "暂停后无法再点「播放」（见 ui_08_p_resumed.xml）"
       fi
     else
-      bad "播放器控制栏无「暂停」按钮（见 ui_08_p_ctrl.xml）"
+      bad "暂停按钮点击未生效（见 ui_08_p_ctrl.xml）"
     fi
-    dump ui_08_fav_before
-    tap ui_08_fav_before "收藏"
-    sleep 1
-    dump ui_08_faved
-    shot 07d_faved
-    if has ui_08_faved "取消收藏"; then
+    if ctrl_tap ui_08_fav_before "收藏" "取消收藏"; then
+      shot 07d_faved
       ok "播放页收藏生效（按钮变为「取消收藏」）"
     else
-      bad "播放页收藏未生效（见 ui_08_faved.xml）"
+      bad "播放页收藏未生效（见 ui_08_fav_before.xml）"
     fi
     crash_clean 03b && ok "暂停/继续/收藏过程无崩溃/ANR" || bad "暂停/继续/收藏过程有崩溃/ANR"
 
@@ -387,9 +402,10 @@ PY
       bad "回前台失败（前台 Activity 不是本包）"
     fi
     shot 08_foreground_again
-    sleep 2; dump ui_08b_fg_player
+    show_ctrl ui_08b_fg_player "暂停"
     T_FG1=$(time_first ui_08b_fg_player)
-    sleep 3; dump ui_08c_fg_player
+    sleep 3
+    show_ctrl ui_08c_fg_player "暂停"
     T_FG2=$(time_first ui_08c_fg_player)
     if [ -n "$T_FG1" ] && [ -n "$T_FG2" ] && [ "$T_FG1" != "$T_FG2" ] && has ui_08c_fg_player "暂停"; then
       ok "回前台后自动恢复播放（进度 $T_FG1 → $T_FG2）"
@@ -680,7 +696,15 @@ PY
   adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
   dump ui_15_main
   tap ui_15_main "Tab 5 of 5"
-  if wait_for ui_15_settings "观看历史与收藏" 8; then
+  sleep 2
+  for i in 1 2 3 4; do
+    dump ui_15_settings
+    if has ui_15_settings "观看历史与收藏"; then break; fi
+    adb shell input swipe 360 1050 360 450 300 >/dev/null 2>&1
+    sleep 1
+  done
+  dump ui_15_settings
+  if has ui_15_settings "观看历史与收藏"; then
     tap ui_15_settings "观看历史与收藏"
     if wait_for ui_15_history "历史与收藏" 8; then
       dump ui_15_history
