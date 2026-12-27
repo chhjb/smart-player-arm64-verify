@@ -883,6 +883,56 @@ PY
   else
     bad "阶段 9 点播入口卡片丢失"
   fi
+
+  echo "--- 阶段 10：配置地址默认隐藏（点眼睛才明文）---"
+  adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  sleep 1
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_17_main
+  tap ui_17_main "Tab 5 of 5"
+  sleep 2
+  for i in 1 2 3 4; do
+    dump ui_17_settings
+    if has ui_17_settings "点播配置"; then break; fi
+    adb shell input swipe 360 900 360 320 300 >/dev/null 2>&1
+    sleep 1
+  done
+  dump ui_17_settings
+  if has ui_17_settings "点播配置"; then
+    tap ui_17_settings "点播配置"
+    if wait_for ui_17_cfg "已保存的配置" 10; then
+      dump ui_17_cfg
+      shot 17_cfg_hidden
+      if has ui_17_cfg "地址已隐藏" && has ui_17_cfg "显示完整地址" && ! has ui_17_cfg "$PORT"; then
+        ok "配置列表默认隐藏地址（无端口 $PORT 明文，提供眼睛按钮）"
+      else
+        bad "配置列表地址默认未隐藏（见 ui_17_cfg.xml）"
+      fi
+      tap ui_17_cfg "显示完整地址"
+      sleep 1
+      dump ui_17_cfg_shown
+      shot 17_cfg_shown
+      if has ui_17_cfg_shown "隐藏地址" && has ui_17_cfg_shown "$PORT"; then
+        ok "点眼睛后临时明文显示完整地址（含端口 $PORT）"
+      else
+        bad "点眼睛后未显示完整地址（见 ui_17_cfg_shown.xml）"
+      fi
+      tap ui_17_cfg_shown "隐藏地址"
+      sleep 1
+      dump ui_17_cfg_hidden2
+      if has ui_17_cfg_hidden2 "地址已隐藏" && ! has ui_17_cfg_hidden2 "$PORT"; then
+        ok "再次点击眼睛后恢复隐藏"
+      else
+        bad "再次点击后未恢复隐藏（见 ui_17_cfg_hidden2.xml）"
+      fi
+      crash_clean 10 && ok "配置地址隐藏流程无崩溃/ANR" || bad "配置地址隐藏流程有崩溃/ANR"
+    else
+      bad "点播配置页未打开（见 ui_17_cfg.xml）"
+    fi
+  else
+    bad "设置页未找到「点播配置」入口"
+  fi
 fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
