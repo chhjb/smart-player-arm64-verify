@@ -91,7 +91,7 @@ jobs:
 
       - name: 运行一键真机自检（全流程）
         run: |
-          bash dev-tools/device-verify.sh "${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}"
+          ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify.sh "${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}"
 
       - name: 留证（截图 + 日志 + dumpsys 上传为 Artifact）
         if: always()
