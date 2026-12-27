@@ -31,13 +31,22 @@ if ! command -v adb >/dev/null 2>&1; then
   echo "  [FAIL] 未找到 adb，请先安装 Android Platform Tools"; exit 1
 fi
 DEVICES=$(adb devices | awk 'NR>1 && $2=="device" {print $1}')
-COUNT=$(echo "$DEVICES" | grep -c . )
-if [ "$COUNT" != "1" ]; then
-  echo "  [FAIL] 需要恰好 1 台已授权设备，当前检测到 $COUNT 台："
-  adb devices; exit 1
+if [ -n "${ADB_DEVICE:-}" ]; then
+  DEV="$ADB_DEVICE"
+  if ! echo "$DEVICES" | grep -qx "$DEV"; then
+    echo "  [FAIL] 指定的设备不在线：$DEV"; adb devices; exit 1
+  fi
+else
+  COUNT=$(echo "$DEVICES" | grep -c . )
+  if [ "$COUNT" != "1" ]; then
+    echo "  [FAIL] 需要恰好 1 台已授权设备（多设备请用 ADB_DEVICE=xxx 指定），当前检测到 $COUNT 台："
+    adb devices; exit 1
+  fi
+  DEV=$(echo "$DEVICES" | head -1)
 fi
-DEV=$(echo "$DEVICES" | head -1)
 echo "  设备：$DEV"
+# 后续所有 adb 调用定向到选定设备（多设备/CI 场景避免误操作到别的设备）
+adb() { command adb -s "$DEV" "$@"; }
 
 # ---------- 子命令：后台不外放判定 ----------
 if [ "${1:-}" = "--background" ]; then
