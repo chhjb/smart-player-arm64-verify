@@ -314,6 +314,49 @@ PY
     shot 07c_player_after2s
     crash_clean 03 && ok "起播过程无崩溃/ANR" || bad "起播过程有崩溃/ANR"
 
+    echo "--- 阶段 3b：暂停/继续 + 收藏 ---"
+    dump ui_08_p_ctrl
+    if ! has ui_08_p_ctrl "暂停"; then adb shell input tap 360 640 >/dev/null 2>&1; sleep 1; dump ui_08_p_ctrl; fi
+    if has ui_08_p_ctrl "暂停"; then
+      tap ui_08_p_ctrl "暂停"
+      sleep 1
+      dump ui_08_p_paused
+      TP1=$(time_first ui_08_p_paused)
+      sleep 3
+      dump ui_08_p_paused2
+      TP2=$(time_first ui_08_p_paused2)
+      if has ui_08_p_paused "播放" && [ -n "$TP1" ] && [ "$TP1" = "$TP2" ]; then
+        ok "暂停生效（按钮切为「播放」且进度冻结 $TP1 = $TP2）"
+      else
+        bad "暂停未生效（按钮/进度 $TP1 → $TP2，见 ui_08_p_paused*.xml）"
+      fi
+      tap ui_08_p_paused2 "播放"
+      sleep 3
+      dump ui_08_p_resumed
+      TR1=$(time_first ui_08_p_resumed)
+      sleep 3
+      dump ui_08_p_resumed2
+      TR2=$(time_first ui_08_p_resumed2)
+      if has ui_08_p_resumed "暂停" && [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
+        ok "继续播放生效（按钮回到「暂停」且进度前进 $TR1 → $TR2）"
+      else
+        bad "继续播放未生效（进度 $TR1 → $TR2，见 ui_08_p_resumed*.xml）"
+      fi
+    else
+      bad "播放器控制栏无「暂停」按钮（见 ui_08_p_ctrl.xml）"
+    fi
+    dump ui_08_fav_before
+    tap ui_08_fav_before "收藏"
+    sleep 1
+    dump ui_08_faved
+    shot 07d_faved
+    if has ui_08_faved "取消收藏"; then
+      ok "播放页收藏生效（按钮变为「取消收藏」）"
+    else
+      bad "播放页收藏未生效（见 ui_08_faved.xml）"
+    fi
+    crash_clean 03b && ok "暂停/继续/收藏过程无崩溃/ANR" || bad "暂停/继续/收藏过程有崩溃/ANR"
+
     echo "--- 阶段 4：切后台 / 回前台 / 旋转 / 直播起播 ---"
     adb shell input keyevent 3 >/dev/null 2>&1   # HOME
     sleep 4
@@ -632,6 +675,37 @@ PY
     bad "覆盖安装后直播列表加载失败"
   fi
   crash_clean 07 && ok "覆盖安装流程无崩溃/ANR" || bad "覆盖安装流程有崩溃/ANR"
+
+  echo "--- 阶段 8：历史与收藏页（重启+升级后仍保留） ---"
+  adb shell input keyevent 4 >/dev/null 2>&1; sleep 2
+  dump ui_15_main
+  tap ui_15_main "Tab 5 of 5"
+  if wait_for ui_15_settings "观看历史与收藏" 8; then
+    tap ui_15_settings "观看历史与收藏"
+    if wait_for ui_15_history "历史与收藏" 8; then
+      dump ui_15_history
+      shot 14_history
+      if has ui_15_history "测试视频B"; then
+        ok "观看历史页保留播放记录（含测试视频B）"
+      else
+        bad "观看历史页未保留测试视频B（见 ui_15_history.xml）"
+      fi
+      tap ui_15_history "我的收藏"
+      sleep 2
+      dump ui_15_fav
+      shot 15_favorites
+      if has ui_15_fav "测试视频A"; then
+        ok "我的收藏页保留收藏条目（测试视频A，跨重启+覆盖安装）"
+      else
+        bad "我的收藏页缺少测试视频A（见 ui_15_fav.xml）"
+      fi
+      crash_clean 08 && ok "历史与收藏页无崩溃/ANR" || bad "历史与收藏页有崩溃/ANR"
+    else
+      bad "历史与收藏页未打开"
+    fi
+  else
+    bad "设置页缺少「观看历史与收藏」入口"
+  fi
 fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
