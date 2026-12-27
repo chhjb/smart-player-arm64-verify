@@ -534,9 +534,9 @@ PY
   tap ui_13_main "Tab 3 of 5"
   if wait_for ui_13_vod_entry "本地测试源" 8; then
     tap ui_13_vod_entry "本地测试源"
-    if wait_for ui_13_vod_list "测试视频A" 25; then
+    if wait_for ui_13_vod_list "测试视频B" 25; then
       adb logcat -c 2>/dev/null || true
-      tap ui_13_vod_list "测试视频A"
+      tap ui_13_vod_list "测试视频B"
       sleep 7
       dump ui_13_vod_playing
       shot 11_vod_playing
@@ -558,12 +558,12 @@ PY
       sleep 3
       dump ui_13_home
       shot 12_home_continue
-      if has ui_13_home "继续观看" && has ui_13_home "测试视频A"; then
-        ok "播放退出后首页出现「继续观看 · 测试视频A」"
+      if has ui_13_home "继续观看" && has ui_13_home "测试视频B"; then
+        ok "播放退出后首页出现「继续观看 · 测试视频B」"
       else
         bad "首页未出现点播继续观看卡片（见 ui_13_home.xml）"
       fi
-      tap ui_13_home "测试视频A"
+      tap ui_13_home "测试视频B"
       sleep 5
       dump ui_13_resume
       shot 13_resume
@@ -600,7 +600,7 @@ PY
   adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
   sleep 6
   dump ui_14_after_upgrade_home
-  if has ui_14_after_upgrade_home "继续观看" && has ui_14_after_upgrade_home "测试视频A"; then
+  if has ui_14_after_upgrade_home "继续观看" && has ui_14_after_upgrade_home "测试视频B"; then
     ok "覆盖安装后继续观看记录保留"
   else
     bad "覆盖安装后继续观看记录丢失（见 ui_14_after_upgrade_home.xml）"
