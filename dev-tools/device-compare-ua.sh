@@ -93,17 +93,28 @@ run_ver() {
   grep -iE "HTTP Error 403|站点首页加载失败|pyInvoke|spider|Exception" "$OUT/${tag}_logcat.txt" | tail -12 > "$OUT/${tag}_err.txt" 2>/dev/null || true
 }
 
+MODE="${COMPARE_MODE:-fixed}"   # regression=复现123回归；fixed=验证124已修复
+VER2="publish-download/智能播放器.apk"
+TAG2="${2:-v124}"
 run_ver "publish-download/智能播放器_v5.0.118.apk" "v118"
-run_ver "publish-download/智能播放器.apk" "v123"
+run_ver "$VER2" "$TAG2"
 
-echo "=== 对照结论 ==="
+echo "=== 对照结论（模式=$MODE）==="
 H118=$(has v118_loaded "UA浏览器放行" && echo YES || echo NO)
-H123=$(has v123_loaded "UA浏览器放行" && echo YES || echo NO)
-echo "v5.0.118 放行=$H118  v5.0.123 放行=$H123" | tee "$OUT/compare.txt"
-if [ "$H118" = "YES" ] && [ "$H123" = "NO" ]; then
-  ok "复现「旧版能进、v5.0.123 进不去」：确凿的 v5.0.119 UA 改动回归"
+H2=$(has ${TAG2}_loaded "UA浏览器放行" && echo YES || echo NO)
+echo "v5.0.118 放行=$H118  $TAG2 放行=$H2" | tee "$OUT/compare.txt"
+if [ "$MODE" = "regression" ]; then
+  if [ "$H118" = "YES" ] && [ "$H2" = "NO" ]; then
+    ok "复现「旧版能进、v5.0.123 进不去」：确凿的 v5.0.119 UA 改动回归"
+  else
+    bad "回归对照未复现预期差异（v118=$H118 $TAG2=$H2）"
+  fi
 else
-  bad "对照未复现预期差异（v118=$H118 v123=$H123），需查日志"
+  if [ "$H118" = "YES" ] && [ "$H2" = "YES" ]; then
+    ok "修复验证通过：v5.0.118 与 $TAG2 均能进「只认浏览器UA」站（回归已修）"
+  else
+    bad "修复未生效（v118=$H118 $TAG2=$H2），需查日志"
+  fi
 fi
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
 [ "$FAIL" = "0" ]
