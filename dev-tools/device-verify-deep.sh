@@ -210,19 +210,29 @@ PY
     sleep 8
     dump ui_08_player
     shot 07_player
-    # 硬判定：播放进度必须真的在走（出现 00:01~00:09 的进度时间），
-    # 仅「暂停按钮存在」不算起播（起播失败/转圈时按钮也在，v1 假阳性教训）。
-    PROGRESS=""
+    # 硬判定：播放进度必须真的在走——间隔 3 秒两次采样都非 00:00 且递增；
+    # 仅「暂停按钮存在」或「有一个静态时间」都不算起播（v1 假阳性教训）。
+    # 片源为 60 秒，避免 10 秒片在慢速 dump 下已播完停在 00:10 的边界误判。
+    PROGRESS=""; PROGRESS2=""
     for i in $(seq 1 12); do
-      PROGRESS=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' | grep -E '^00:0[1-9]$' | head -1)
-      [ -n "$PROGRESS" ] && break
+      T1=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' \
+        | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1)
+      if [ -n "$T1" ]; then
+        sleep 3
+        dump ui_08_player
+        T2=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' \
+          | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1)
+        if [ -n "$T2" ] && [ "$T1" != "$T2" ]; then
+          PROGRESS="$T1"; PROGRESS2="$T2"; break
+        fi
+      fi
       sleep 2; dump ui_08_player
     done
     shot 07b_player_progress
     if [ -n "$PROGRESS" ]; then
-      ok "点播起播成功（播放进度在走：$PROGRESS）"
+      ok "点播起播成功（播放进度在走：$PROGRESS → $PROGRESS2）"
     else
-      bad "点播未真正起播（进度停在 00:00；见 07b_player_progress.png / 03_logcat_play_full.txt）"
+      bad "点播未真正起播（进度未前进或停在 00:00；见 07b_player_progress.png / 03_logcat_play_full.txt）"
     fi
     adb logcat -d -t 1500 > "$OUT/03_logcat_play_full.txt" 2>/dev/null || true
     if grep -qE "Playback error|ExoPlayerImplInternal: Playback error|UnknownHostException|Cleartext.*not permitted" "$OUT/03_logcat_play_full.txt"; then
