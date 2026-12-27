@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# 智能播放器 · 真机深度验证（多阶段、机器判定）
+#
+# 与 device-verify.sh 的区别：
+#   device-verify.sh  = 安装/权限/启动/截图（基础 4 项）
+#   device-verify-deep.sh = 在真实 ARM64 Android 上跑「全新安装空态 → 注入配置 →
+#                           点播/直播列表加载 → 起播 → 切后台 → 旋转 → 杀进程重启」
+#                          各阶段，逐项硬断言并留证。
+#
+# 用法：
+#   # 先起本地测试源（fixture 目录，spider.py / live.m3u / test.mp4）
+#   (cd dev-tools/arm64-ci/fixture && python3 -m http.server 8088 --bind 0.0.0.0 &)
+#   bash dev-tools/device-verify-deep.sh [APK路径]
+#   环境变量：HOST_IP（设备可访问的宿主 IP，默认 172.17.0.1） ADB_DEVICE  APK
+#
+# 说明：fixture 仅本地自验用，不随 App 分发；App 本身不内置任何源。
+set -u
+export PATH=/opt/android-sdk/platform-tools:$PATH
+
+PKG="com.workbuddy.smart_player"
+APK="${1:-publish-download/智能播放器.apk}"
+HOST_IP="${HOST_IP:-172.17.0.1}"
+PORT="${PORT:-8088}"
+FIX="${FIX_DIR:-dev-tools/arm64-ci/fixture}"
+OUT="device-verify-deep-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUT"
+PASS=0; FAIL=0
+
+ok()   { echo "  [PASS] $*"; PASS=$((PASS+1)); }
+bad()  { echo "  [FAIL] $*"; FAIL=$((FAIL+1)); }
+note() { echo "  [留证] $*"; }
+
+echo "=== 智能播放器 · 真机深度验证 → $OUT ==="
+
+# ---------- 前置：adb 与设备 ----------
+if ! command -v adb >/dev/null 2>&1; then
+  echo "  [FAIL] 未找到 adb"; exit 1
+fi
+DEVICES=$(adb devices | awk 'NR>1 && $2=="device" {print $1}')
+if [ -n "${ADB_DEVICE:-}" ]; then
+  DEV="$ADB_DEVICE"
+  echo "$DEVICES" | grep -qx "$DEV" || { echo "  [FAIL] 设备不在线：$DEV"; adb devices; exit 1; }
+else
+  COUNT=$(echo "$DEVICES" | grep -c .)
+  [ "$COUNT" = "1" ] || { echo "  [FAIL] 需要恰好 1 台设备（多设备用 ADB_DEVICE 指定），当前 $COUNT 台"; adb devices; exit 1; }
+  DEV=$(echo "$DEVICES" | head -1)
+fi
+echo "  设备：$DEV"
+adb() { command adb -s "$DEV" "$@"; }
+
+dump() { # $1=证据名
+  adb shell 'uiautomator dump /sdcard/ui.xml >/dev/null 2>&1' >/dev/null 2>&1 || true
+  adb shell 'cat /sdcard/ui.xml 2>/dev/null' > "$OUT/$1.xml" || true
+}
+has()  { python3 dev-tools/ui_helper.py has "$OUT/$1.xml" "$2"; }
+tap()  { # $1=证据名 $2=文本
+  local xy
+  xy=$(python3 dev-tools/ui_helper.py tap "$OUT/$1.xml" "$2" 2>/dev/null) || { bad "  UI 找不到可点元素：$2（dump=$1）"; return 1; }
+  adb shell input tap $xy >/dev/null 2>&1
+  sleep 1
+}
+wait_for() { # $1=证据名 $2=文本 $3=轮数(每轮2秒)
+  local i
+  for i in $(seq 1 "${3:-10}"); do
+    dump "$1"
+    if has "$1" "$2"; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+crash_clean() { # $1=证据名
+  adb logcat -d -b crash -t 400 > "$OUT/$1.crash.txt" 2>/dev/null || true
+  if grep -qiE "FATAL EXCEPTION|ANR in $PKG" "$OUT/$1.crash.txt"; then
+    return 1
+  fi
+  return 0
+}
+
+if [ ! -f "$APK" ]; then echo "  [FAIL] APK 不存在：$APK"; exit 1; fi
+
+# =====================================================================
+echo "--- 阶段 1：全新安装 + 首页/空态 ---"
+adb uninstall "$PKG" >/dev/null 2>&1 || true
+adb install "$APK" > "$OUT/01_install.log" 2>&1
+if grep -qi "Success" "$OUT/01_install.log"; then ok "全新安装成功（旧数据已清空）"; else
+  bad "全新安装失败：$(tail -3 "$OUT/01_install.log" | tr '\n' ' ')"; echo "--- 结果：PASS=$PASS FAIL=$FAIL ---"; exit 1
+fi
+adb logcat -c 2>/dev/null || true
+adb logcat -c -b crash 2>/dev/null || true
+adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+sleep 6
+dump ui_01_home
+has ui_01_home "智能播放器" && ok "冷启动后首页渲染（标题语义存在）" || bad "首页未渲染（无标题语义）"
+has ui_01_home "打开媒体" && ok "首页「打开媒体」卡片可见" || bad "首页缺少「打开媒体」卡片"
+shot 01_home
+
+tap ui_01_home "Tab 3 of 5"
+if wait_for ui_02_vod_empty "还没有点播配置" 8; then ok "点播页空态文案正确（全新安装无配置）"; else bad "点播空态未出现或文案不符"; fi
+shot 02_vod_empty
+
+tap ui_02_vod_empty "Tab 4 of 5"
+if wait_for ui_03_live_empty "还没有直播配置" 8; then ok "直播页空态文案正确（点播/直播分离）"; else bad "直播空态未出现或文案不符"; fi
+shot 03_live_empty
+
+tap ui_03_live_empty "Tab 5 of 5"
+sleep 2; dump ui_04_settings; shot 04_settings
+has ui_04_settings "设置" && ok "设置页可达" || bad "设置页未打开"
+crash_clean 01 && ok "阶段 1 无崩溃/ANR" || bad "阶段 1 有崩溃/ANR"
+
+# =====================================================================
+echo "--- 阶段 2：注入配置（点播 py 蜘蛛 + 直播 M3U）并验证加载 ---"
+adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+adb root >/dev/null 2>&1 || true
+sleep 2
+adb wait-for-device >/dev/null 2>&1 || true
+ROOTED=0
+if adb shell id 2>/dev/null | tr -d '\r' | grep -q "uid=0"; then
+  ROOTED=1; ok "adb root 可用（可写入私有配置做注入）"
+else
+  bad "adb root 不可用，无法注入配置（阶段 2-4 跳过）"
+fi
+
+if [ "$ROOTED" = "1" ]; then
+  python3 - "$HOST_IP" "$PORT" "$OUT" "$FIX" <<'PY'
+import json, sys, time
+host, port, out, fix = sys.argv[1:5]
+cfg = open(fix + "/config.json", encoding="utf-8").read().replace("__HOST__", host)
+live = open(fix + "/live.m3u", encoding="utf-8").read().replace("__HOST__", host)
+now = int(time.time() * 1000)
+vod_id = f"http://{host}:{port}/config.json"
+live_id = f"http://{host}:{port}/live.m3u"
+prefs = {
+    "tvConfigs": [
+        {"id": vod_id, "name": "本地测试源", "url": vod_id, "cache": cfg,
+         "lastSiteKey": "localpy", "kind": "vod", "addedAt": now, "lastUsed": now + 1},
+        {"id": live_id, "name": "本地直播", "url": live_id, "cache": live,
+         "lastSiteKey": "", "kind": "live", "addedAt": now, "lastUsed": now + 1},
+    ],
+    "activeVodConfigId": vod_id,
+    "activeLiveConfigId": live_id,
+}
+open(out + "/prefs.json", "w", encoding="utf-8").write(json.dumps(prefs, ensure_ascii=False))
+print("prefs.json 生成：vod cache=%d 字节, live cache=%d 字节" % (len(cfg), len(live)))
+PY
+  DIR="/data/user/0/$PKG/app_flutter"
+  adb push "$OUT/prefs.json" /data/local/tmp/smart_player_prefs.json >/dev/null 2>&1
+  adb shell "mkdir -p $DIR && cat /data/local/tmp/smart_player_prefs.json > $DIR/smart_player_prefs.json"
+  APPUID=$(adb shell stat -c %u "$DIR" 2>/dev/null | tr -d '\r')
+  APPGID=$(adb shell stat -c %g "$DIR" 2>/dev/null | tr -d '\r')
+  adb shell "chown $APPUID:$APPGID $DIR/smart_player_prefs.json; chmod 600 $DIR/smart_player_prefs.json; restorecon $DIR/smart_player_prefs.json 2>/dev/null || true"
+  adb shell "ls -lZ $DIR/smart_player_prefs.json" > "$OUT/02_prefs_ls.txt" 2>&1 || true
+  cat "$OUT/02_prefs_ls.txt"
+
+  adb logcat -c 2>/dev/null || true
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_05_home_injected
+
+  tap ui_05_home_injected "Tab 3 of 5"
+  if wait_for ui_06_vod_loaded "测试视频A" 25; then
+    ok "点播列表加载出测试视频（远程 py 蜘蛛 + 本地 HTTP fixture 链路通）"
+  else
+    bad "点播列表未加载出测试视频"
+    note "留证: $OUT/06_vod_loaded.xml / 05_vod_loaded.png / logcat_vod.txt"
+  fi
+  shot 05_vod_loaded
+  adb logcat -d -t 800 > "$OUT/02_logcat_vod.txt" 2>/dev/null || true
+  grep -iE "python|chaquopy|pyInvoke|spider|PySpider|建议|error|Error|Exception" "$OUT/02_logcat_vod.txt" | tail -30 > "$OUT/02_logcat_vod_err.txt" 2>/dev/null || true
+
+  # 直播列表
+  tap ui_06_vod_loaded "Tab 4 of 5"
+  if wait_for ui_07_live_loaded "测试频道一" 12; then
+    ok "直播频道列表加载出测试频道（本地 M3U 链路通）"
+  else
+    bad "直播频道列表未加载出测试频道"
+  fi
+  shot 06_live_loaded
+
+  # =====================================================================
+  echo "--- 阶段 3：点播起播 ---"
+  if has ui_06_vod_loaded "测试视频A"; then
+    tap ui_06_vod_loaded "测试视频A"
+    sleep 10
+    dump ui_08_player
+    shot 07_player
+    if has ui_08_player "暂停"; then
+      ok "点播起播成功（播放页出现「暂停」控制）"
+    elif has ui_08_player "正在起播"; then
+      sleep 6; dump ui_08_player; shot 07_player
+      has ui_08_player "暂停" && ok "点播起播成功（等待后进入播放）" || bad "点播长时间停留在「正在起播」"
+    else
+      bad "点播未进入播放页（未见「暂停」控制）"
+    fi
+    has ui_08_player "播放失败" && bad "播放页显示「播放失败」" || ok "播放页无「播放失败」提示"
+    adb shell dumpsys media_session > "$OUT/03_media_session_play.txt" 2>/dev/null || true
+    adb shell dumpsys power > "$OUT/03_power_play.txt" 2>/dev/null || true
+    adb logcat -d -t 600 2>/dev/null | grep -iE "media_kit|libmpv|mpv|ExoPlayer|Playback|error|Error" | tail -25 > "$OUT/03_logcat_play.txt" || true
+    sleep 3
+    shot 07b_player_after3s
+    crash_clean 03 && ok "起播过程无崩溃/ANR" || bad "起播过程有崩溃/ANR"
+
+    echo "--- 阶段 4：切后台 / 回前台 / 旋转 / 杀进程重启 ---"
+    adb shell input keyevent 3 >/dev/null 2>&1   # HOME
+    sleep 4
+    adb shell dumpsys media_session > "$OUT/04_media_session_bg.txt" 2>/dev/null || true
+    adb shell dumpsys power > "$OUT/04_power_bg.txt" 2>/dev/null || true
+    PID=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')
+    echo "  后台 pid=$PID"
+    if [ -n "$PID" ] && grep -A6 -i "Wake Locks" "$OUT/04_power_bg.txt" 2>/dev/null | grep -qE "pid=$PID|pid: $PID"; then
+      bad "切后台后仍持有本包唤醒锁（耗电；见 04_power_bg.txt）"
+    else
+      ok "切后台后无本包唤醒锁残留"
+    fi
+    if grep -qi "$PKG" "$OUT/04_media_session_bg.txt" 2>/dev/null && grep -E "state=PlaybackState \{state=3|state=3\(PLAYING\)|STATE_PLAYING" "$OUT/04_media_session_bg.txt" 2>/dev/null | grep -q .; then
+      bad "切后台后存在 PLAYING 媒体会话（疑似后台外放；见 04_media_session_bg.txt）"
+    else
+      ok "切后台后无 PLAYING 媒体会话"
+    fi
+
+    adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+    sleep 5
+    adb shell dumpsys activity activities > "$OUT/04_activities_fg.txt" 2>/dev/null || true
+    if grep -iE "mResumedActivity|topResumedActivity" "$OUT/04_activities_fg.txt" | grep -qi "$PKG"; then
+      ok "回前台成功（前台 Activity 为本包）"
+    else
+      bad "回前台失败（前台 Activity 不是本包）"
+    fi
+    shot 08_foreground_again
+
+    # 旋转到横屏再回竖屏
+    adb shell settings put system accelerometer_rotation 0 >/dev/null 2>&1 || true
+    adb shell settings put system user_rotation 1 >/dev/null 2>&1 || true
+    sleep 4
+    shot 09_landscape
+    dump ui_09_landscape
+    adb shell settings put system user_rotation 0 >/dev/null 2>&1 || true
+    sleep 3
+    crash_clean 04 && ok "旋转/回前台过程无崩溃/ANR" || bad "旋转/回前台过程有崩溃/ANR"
+    adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+  else
+    bad "跳过起播：点播列表未加载"
+  fi
+
+  echo "--- 阶段 5：杀进程重启后配置/列表仍在 ---"
+  sleep 1
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_10_restart_home
+  tap ui_10_restart_home "Tab 3 of 5"
+  if wait_for ui_11_restart_vod "测试视频A" 20; then
+    ok "杀进程重启后点播配置仍生效、列表仍可加载"
+  else
+    bad "杀进程重启后点播列表丢失"
+  fi
+  tap ui_11_restart_vod "Tab 4 of 5"
+  if wait_for ui_12_restart_live "测试频道一" 10; then
+    ok "杀进程重启后直播频道列表仍在"
+  else
+    bad "杀进程重启后直播频道列表丢失"
+  fi
+  shot 10_restart_live
+  crash_clean 05 && ok "重启后流程无崩溃/ANR" || bad "重启后流程有崩溃/ANR"
+fi
+
+echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
+[ "$FAIL" = "0" ]

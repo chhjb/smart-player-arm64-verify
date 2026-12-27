@@ -1,0 +1,12 @@
+{
+  "sites": [
+    {
+      "key": "localpy",
+      "name": "本地测试源",
+      "type": 3,
+      "api": "http://__HOST__:8088/spider.py",
+      "searchable": 1,
+      "quickSearch": 1
+    }
+  ]
+}
