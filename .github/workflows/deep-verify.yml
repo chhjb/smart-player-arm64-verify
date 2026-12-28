@@ -85,7 +85,8 @@ jobs:
             echo "=== 启动尝试 $attempt ==="
             start_container
             ok=0
-            for i in $(seq 1 45); do
+            # 每次尝试最多等 120s（45→60 轮）：重负载镜像（如 Android 16）首次启动更慢
+            for i in $(seq 1 60); do
               BC=$(docker exec redroid getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
               if [ "$BC" = "1" ]; then
                 echo "boot_completed=1 (attempt $attempt, round $i)"
@@ -114,6 +115,10 @@ jobs:
             docker exec redroid sh -c 'cat /proc/mounts 2>/dev/null | grep -E " /data |binder" | head -8' 2>&1 || true
             echo "-- dmesg tail --"
             docker exec redroid sh -c 'dmesg 2>/dev/null | tail -25' 2>&1 || true
+            echo "-- logcat 关键行（zygote/崩溃/apex） --"
+            docker exec redroid sh -c 'logcat -d -t 300 2>/dev/null | grep -iE "zygote|FATAL|SIGABRT|SIGSEGV|Abort message|apex|linker|boot_progress" | tail -40' 2>&1 || true
+            echo "-- tombstones --"
+            docker exec redroid sh -c 'ls -l /data/tombstones 2>/dev/null | tail -6' 2>&1 || true
             echo "-- container logs --"
             docker logs redroid --tail 25 2>&1 || true
           done
