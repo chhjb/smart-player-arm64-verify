@@ -6,6 +6,36 @@ name: ARM64 真机深度验证
 
 on:
   workflow_dispatch:
+    inputs:
+      redroid_image:
+        description: 'ReDroid 镜像 tag（12/13/14/15... 的 _64only-latest）'
+        required: false
+        default: '12.0.0_64only-latest'
+      width:
+        description: '屏幕宽（px）'
+        required: false
+        default: '720'
+      height:
+        description: '屏幕高（px）'
+        required: false
+        default: '1280'
+      dpi:
+        description: '屏幕 DPI'
+        required: false
+        default: '320'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm64-deep-verify
+  cancel-in-progress: false
+
+env:
+  REDROID_IMAGE: "redroid/redroid:${{ github.event.inputs.redroid_image || '12.0.0_64only-latest' }}"
+  SCREEN_WIDTH: "${{ github.event.inputs.width || '720' }}"
+  SCREEN_HEIGHT: "${{ github.event.inputs.height || '1280' }}"
+  SCREEN_DPI: "${{ github.event.inputs.dpi || '320' }}"
 
 jobs:
   deep:
@@ -28,10 +58,11 @@ jobs:
           sudo sysctl -w kernel.pid_max=32768
           ls -la /dev/binderfs
 
-      - name: 拉取 ARM64 原生 ReDroid 镜像（Android 12，无转译层）
+      - name: 拉取 ARM64 原生 ReDroid 镜像（默认 Android 12，无转译层）
         run: |
           uname -a
-          docker pull redroid/redroid:12.0.0_64only-latest
+          echo "image=$REDROID_IMAGE screen=${SCREEN_WIDTH}x${SCREEN_HEIGHT}@${SCREEN_DPI}"
+          docker pull "$REDROID_IMAGE"
 
       - name: 启动 ReDroid 并等待开机（极简启动 + 每次全新容器重试）
         run: |
@@ -43,9 +74,9 @@ jobs:
             # 每次重试都是全新容器。
             docker run -d --rm --privileged --name redroid \
               -p 5555:5555 \
-              redroid/redroid:12.0.0_64only-latest \
-              androidboot.use_memfd=1 androidboot.redroid_width=720 \
-              androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
+              "$REDROID_IMAGE" \
+              androidboot.use_memfd=1 "androidboot.redroid_width=$SCREEN_WIDTH" \
+              "androidboot.redroid_height=$SCREEN_HEIGHT" "androidboot.redroid_dpi=$SCREEN_DPI" \
               androidboot.redroid_gpu_mode=guest >/dev/null
             sleep 2
             echo "native.bridge=$(docker exec redroid getprop ro.dalvik.vm.native.bridge 2>/dev/null || true)"
@@ -149,6 +180,25 @@ jobs:
           cp /tmp/http.log deep-runtime/http.log 2>/dev/null || true
           sudo docker logs redroid --tail 100 > deep-runtime/redroid.log 2>&1 || true
           ls -la deep-runtime 2>/dev/null || true
+
+      - name: 写入运行摘要
+        if: always()
+        run: |
+          {
+            echo "## ARM64 真机深度验证"
+            echo "- 镜像：$REDROID_IMAGE"
+            echo "- 屏幕：${SCREEN_WIDTH}x${SCREEN_HEIGHT} @${SCREEN_DPI}dpi"
+            echo "- 运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            S=$(ls device-verify-deep-*/summary.txt 2>/dev/null | head -1 || true)
+            if [ -n "$S" ]; then
+              tail -1 "$S"
+              echo '```'
+              cat "$S"
+              echo '```'
+            else
+              echo "未生成 summary.txt（验证可能在前置阶段失败，见日志）"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 上传证据
         if: always()

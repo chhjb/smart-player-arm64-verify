@@ -59,9 +59,23 @@ fi
 echo "  设备：$DEV"
 adb() { command adb -s "$DEV" "$@"; }
 
-dump() { # $1=证据名
-  adb shell 'uiautomator dump /sdcard/ui.xml >/dev/null 2>&1' >/dev/null 2>&1 || true
-  adb shell 'cat /sdcard/ui.xml 2>/dev/null' > "$OUT/$1.xml" || true
+dump() { # $1=证据名（uiautomator 偶发空/半截 XML 时重试，降低抓不到控件的假失败）
+  local i=0
+  while [ "$i" -lt 3 ]; do
+    i=$((i+1))
+    adb shell 'uiautomator dump /sdcard/ui.xml >/dev/null 2>&1' >/dev/null 2>&1 || true
+    adb shell 'cat /sdcard/ui.xml 2>/dev/null' > "$OUT/$1.xml" || true
+    grep -q '</hierarchy>' "$OUT/$1.xml" 2>/dev/null && return 0
+    sleep 0.4
+  done
+  return 1
+}
+screen_center() { # 输出当前方向下的屏幕中心 "x y"：换分辨率/横竖屏后仍点得准
+  local size w h
+  size=$(adb shell wm size 2>/dev/null | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+  w=${size%% *}; h=${size##* }
+  [ -n "$w" ] && [ -n "$h" ] || { w=720; h=1280; }
+  echo "$((w / 2)) $((h / 2))"
 }
 has()  { python3 dev-tools/ui_helper.py has "$OUT/$1.xml" "$2"; }
 time_first() { # $1=证据名（不含 .xml）：输出首个非零 mm:ss
@@ -88,7 +102,7 @@ show_ctrl() { # $1=证据名 $2=期望出现的按钮文本（默认 暂停）�
   local tag="$1" want="${2:-暂停}"
   dump "$tag"
   if ! has "$tag" "$want"; then
-    adb shell input tap 360 640 >/dev/null 2>&1
+    adb shell input tap $(screen_center) >/dev/null 2>&1
     sleep 0.6
     dump "$tag"
   fi
@@ -126,6 +140,10 @@ if grep -qi "Success" "$OUT/01_install.log"; then ok "全新安装成功（旧�
 fi
 # 跳过系统首次沉浸全屏提示（「Viewing full screen」），否则语义树被系统弹窗遮住
 adb shell settings put secure immersive_mode_confirmations confirmed >/dev/null 2>&1 || true
+# 关闭系统动画：减少转场期间语义树抓到中间态导致的偶发假失败
+adb shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
 adb logcat -c 2>/dev/null || true
 adb logcat -c -b crash 2>/dev/null || true
 adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
@@ -525,12 +543,12 @@ PY
         live_btn_tap() { # $1=按钮文本 $2=证据名
           local btn="$1" tag="$2" xy
           # 点视频区翻转控制栏：隐藏→显示；显式显示→隐藏
-          adb shell input tap 640 320 >/dev/null 2>&1
+          adb shell input tap $(screen_center) >/dev/null 2>&1
           sleep 0.6
           dump "$tag"
           if ! has "$tag" "$btn"; then
             # 刚才是显示态被我们收起 → 再点一次唤出，尽快 dump + 点按钮（<3s 自动隐藏）
-            adb shell input tap 640 320 >/dev/null 2>&1
+            adb shell input tap $(screen_center) >/dev/null 2>&1
             sleep 0.5
             dump "$tag"
           fi
@@ -547,7 +565,7 @@ PY
           sleep 2
           dump ui_09f_live_ch2
           if ! has ui_09f_live_ch2 "测试频道二"; then
-            adb shell input tap 640 320 >/dev/null 2>&1; sleep 1; dump ui_09f_live_ch2
+            adb shell input tap $(screen_center) >/dev/null 2>&1; sleep 1; dump ui_09f_live_ch2
           fi
           shot 07d_live_ch2
           if has ui_09f_live_ch2 "测试频道二"; then
@@ -571,7 +589,7 @@ PY
           sleep 2
           dump ui_09h_live_back_ch1
           if ! has ui_09h_live_back_ch1 "测试频道一"; then
-            adb shell input tap 640 320 >/dev/null 2>&1; sleep 1; dump ui_09h_live_back_ch1
+            adb shell input tap $(screen_center) >/dev/null 2>&1; sleep 1; dump ui_09h_live_back_ch1
           fi
           if has ui_09h_live_back_ch1 "测试频道一"; then
             ok "直播换台回绕成功（回到测试频道一）"
