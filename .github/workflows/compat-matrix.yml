@@ -37,7 +37,9 @@ jobs:
           - 15.0.0_64only-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: 安装 adb
         run: |
@@ -128,6 +130,8 @@ jobs:
           adb -s $D shell 'ping -c 1 -W 3 www.google.com' 2>&1 | tail -3 || true
 
       - name: 起本地测试源 + 跑兼容性冒烟
+        env:
+          APK_PATH: ${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}
         run: |
           GW=$(ip -4 addr show docker0 | grep -oP 'inet \K[\d.]+' | head -1)
           echo "docker0 网关=$GW"
@@ -142,7 +146,7 @@ jobs:
           echo "fixture 自检 HTTP=$http_code_probe"
           [ "$http_code_probe" = "200" ] || { echo "[FAIL] 宿主 fixture 未就绪"; exit 1; }
           HTTP_LOG=/tmp/http.log HOST_IP="$GW" FIX_DIR=/tmp/fixture ADB_DEVICE="${ADB_TARGET:-127.0.0.1:5555}" \
-            bash dev-tools/device-smoke-compat.sh "${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}"
+            bash dev-tools/device-smoke-compat.sh "$APK_PATH"
 
       - name: 收集运行时日志
         if: always()
@@ -170,7 +174,7 @@ jobs:
 
       - name: 上传证据
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: compat-${{ matrix.redroid }}-evidence
           path: |

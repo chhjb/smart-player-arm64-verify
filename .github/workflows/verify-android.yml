@@ -23,12 +23,17 @@ on:
         required: false
         default: 'publish-download/智能播放器.apk'
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: 安装 adb
         run: |
@@ -90,12 +95,14 @@ jobs:
           exit 1
 
       - name: 运行一键真机自检（全流程）
+        env:
+          APK_PATH: ${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}
         run: |
-          ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify.sh "${{ github.event.inputs.apk_path || 'publish-download/智能播放器.apk' }}"
+          ADB_DEVICE=127.0.0.1:5555 bash dev-tools/device-verify.sh "$APK_PATH"
 
       - name: 留证（截图 + 日志 + dumpsys 上传为 Artifact）
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: device-verify-evidence
           path: |
