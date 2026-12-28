@@ -70,12 +70,22 @@ dump() { # $1=证据名（uiautomator 偶发空/半截 XML 时重试，降低抓
   done
   return 1
 }
-screen_center() { # 输出当前方向下的屏幕中心 "x y"：换分辨率/横竖屏后仍点得准
+screen_size() { # 输出当前分辨率 "w h"（wm size 有 Override 时取最后一行；读不到回退 720x1280）
   local size w h
   size=$(adb shell wm size 2>/dev/null | tr -d '\r' | sed -n 's/.*size: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
   w=${size%% *}; h=${size##* }
   [ -n "$w" ] && [ -n "$h" ] || { w=720; h=1280; }
+  echo "$w $h"
+}
+screen_center() { # 输出当前方向下的屏幕中心 "x y"：换分辨率/横竖屏后仍点得准
+  local w h
+  read -r w h <<< "$(screen_size)"
   echo "$((w / 2)) $((h / 2))"
+}
+swipe_up() { # 向上滑动一屏（按当前分辨率比例，从 68% 高到 26% 高）：换分辨率后同效
+  local w h
+  read -r w h <<< "$(screen_size)"
+  adb shell input swipe $((w / 2)) $((h * 68 / 100)) $((w / 2)) $((h * 26 / 100)) 300 >/dev/null 2>&1
 }
 has()  { python3 dev-tools/ui_helper.py has "$OUT/$1.xml" "$2"; }
 time_first() { # $1=证据名（不含 .xml）：输出首个非零 mm:ss
@@ -618,7 +628,9 @@ PY
             dump ui_10_live_sheet_closed
             # 返回后仍在全屏直播播放页：全屏+控制栏隐藏时语义树只剩播放器根视图，
             # 用「浮层标记消失 + 不是直播列表/首页 + 仍在本 App」判定未误退页。
-            if ! has ui_10_live_sheet_closed "最近观看" && ! has ui_10_live_sheet_closed "测试频道二" \
+            # 浮层专有标记是「最近观看 / 全部 / 频道网格」；不能拿频道名当判据——
+            # 控制栏本身也显示当前频道名（720 宽时恰为频道一，小屏换台后可能是频道二，会误伤）。
+            if ! has ui_10_live_sheet_closed "最近观看" && ! has ui_10_live_sheet_closed "全部" \
               && ! has ui_10_live_sheet_closed "Tab 1 of 2" && ! has ui_10_live_sheet_closed "Tab 1 of 5" \
               && grep -q 'package="com.workbuddy.smart_player"' "$OUT/ui_10_live_sheet_closed.xml"; then
               ok "返回键先关闭选台浮层（仍停留在直播播放页）"
@@ -792,7 +804,7 @@ PY
   for i in 1 2 3 4; do
     dump ui_15_settings
     if has ui_15_settings "观看历史与收藏"; then break; fi
-    adb shell input swipe 360 900 360 320 300 >/dev/null 2>&1
+    swipe_up
     sleep 1
   done
   dump ui_15_settings
@@ -923,7 +935,7 @@ PY
   for i in 1 2 3 4; do
     dump ui_17_settings
     if has ui_17_settings "点播配置"; then break; fi
-    adb shell input swipe 360 900 360 320 300 >/dev/null 2>&1
+    swipe_up
     sleep 1
   done
   dump ui_17_settings
@@ -935,7 +947,7 @@ PY
       for i in 1 2 3 4 5; do
         dump ui_17_cfg
         if has ui_17_cfg "已保存的配置"; then break; fi
-        adb shell input swipe 360 900 360 300 300 >/dev/null 2>&1
+        swipe_up
         sleep 1
       done
       dump ui_17_cfg
