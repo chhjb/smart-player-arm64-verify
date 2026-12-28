@@ -214,6 +214,7 @@ jobs:
             device-verify-deep-*/
             deep-runtime/
           if-no-files-found: warn
+          retention-days: 14
 
       - name: 清理容器
         if: always()
