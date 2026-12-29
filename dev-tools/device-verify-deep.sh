@@ -1228,9 +1228,10 @@ else
   note "未 root 或缺少 prefs.json，跳过阶段12"
 fi
 
-echo "--- 阶段 13：长按画面临时 2x 倍速（浮层 → 松手恢复 → 继续播放）---"
-# 点播起播后长按画面（GestureDetector onLongPressStart）应出现 2.0x 浮层，
-# 松手（onLongPressEnd）浮层消失、恢复原倍速、不误暂停、进度继续推进。
+echo "--- 阶段 13：长按画面临时 2x 倍速（松手恢复 → 进度倍率实测）---"
+# 点播起播后长按画面 8s 应临时 2x：以「进度推进量 / 墙钟秒数」倍率做机器判定（>=1.25）。
+# 注意：长按期间不跑 uiautomator dump——其连接 UiAutomation 会切换系统无障碍状态，
+# 可能打断注入手势；只在中途 screencap 留证（不触碰无障碍），肉眼可复核浮层气泡。
 read -r SCX SCY <<< "$(screen_center)"
 adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
 sleep 1
@@ -1246,30 +1247,34 @@ if wait_for ui_13_vod_list "测试视频A" 25; then
   if has ui_13_ctrl "暂停"; then
     ok "阶段13 点播起播成功（可长按）"
     TP13_0=$(time_first ui_13_ctrl)
-    # 长按 6s 给 uiautomator dump 留足抓取窗口（dump 本身常需 1~2s，过短会抓到松手后的恢复态）
-    ( adb shell input swipe $SCX $SCY $SCX $SCY 6000 >/dev/null 2>&1 ) &
+    T13_0=$(adb shell date +%s | tr -d '\r')
+    ( adb shell input swipe $SCX $SCY $SCX $SCY 8000 >/dev/null 2>&1 ) &
     LP13_PID=$!
-    sleep 1.2
-    dump ui_13_hold
+    sleep 2.5
     shot 13_longpress_hold
-    if has ui_13_hold "倍速播放中" && has ui_13_hold "2.0x"; then
-      ok "阶段13 长按画面出现临时 2.0x 倍速浮层"
-    else
-      bad "阶段13 长按未出现倍速浮层（见 ui_13_hold.xml）"
-    fi
     wait $LP13_PID 2>/dev/null || true
-    sleep 0.8
+    sleep 0.5
     show_ctrl ui_13_after "暂停"
+    T13_1=$(adb shell date +%s | tr -d '\r')
     if has ui_13_after "暂停" && ! has ui_13_after "倍速播放中"; then
       ok "阶段13 松手恢复原倍速（浮层消失、仍在播放未误暂停）"
     else
       bad "阶段13 松手后状态异常（见 ui_13_after.xml）"
     fi
     TP13_1=$(time_first ui_13_after)
-    if [ -n "$TP13_0" ] && [ -n "$TP13_1" ] && [ "$TP13_1" != "$TP13_0" ]; then
-      ok "阶段13 松手后进度继续推进（$TP13_0 → $TP13_1）"
+    if [ -n "$TP13_0" ] && [ -n "$TP13_1" ] && [ -n "$T13_0" ] && [ -n "$T13_1" ] && [ "$T13_1" -gt "$T13_0" ]; then
+      ADV=$(python3 -c "import sys; t=sys.argv[1].split(':'); print(int(t[0])*60+int(t[1]))" "$TP13_1")
+      ADV0=$(python3 -c "import sys; t=sys.argv[1].split(':'); print(int(t[0])*60+int(t[1]))" "$TP13_0")
+      ADV_D=$((ADV - ADV0))
+      WALL=$((T13_1 - T13_0))
+      # 期望：~1s@1x + 8s@2x + ~2.5s@1x ≈ 19.5s / ~12.5s ≈ 1.56；无加速≈1.0。
+      if awk -v a="$ADV_D" -v w="$WALL" 'BEGIN{exit !(w>0 && a/w>=1.25)}'; then
+        ok "阶段13 长按期间进度倍率 $ADV_D/${WALL}s（≥1.25，2x 临时倍速生效）"
+      else
+        bad "阶段13 长按未加速（进度 $ADV_D/${WALL}s，见 13_longpress_hold.png / ui_13_after.xml）"
+      fi
     else
-      bad "阶段13 松手后进度未推进（$TP13_0 → $TP13_1）"
+      bad "阶段13 进度或时间未取到（TP $TP13_0→$TP13_1, T $T13_0→$T13_1）"
     fi
   else
     bad "阶段13 点播起播后未出现暂停按钮"
