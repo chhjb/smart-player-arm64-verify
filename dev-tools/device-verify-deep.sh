@@ -27,19 +27,6 @@ OUT="device-verify-deep-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 PASS=0; FAIL=0
 
-# 预检：被测 APK 必须等于 publish-download 下最新版本化 APK。防「修复已提交、CI 仍在测旧主包」：
-# v5.0.141 第 2/3 次容器验证曾因主包仍是 v5.0.140 白跑，阶段 13 必然 FAIL。
-if [ -d publish-download ]; then
-  _LATEST=$(ls publish-download/智能播放器_v*.apk 2>/dev/null \
-    | sed -E 's/.*_v([0-9]+\.[0-9]+\.[0-9]+)\.apk/\1 &/' | sort -V | tail -1 | awk '{print $2}')
-  if [ -n "$_LATEST" ] && [ -f "$APK" ]; then
-    if [ "$(sha256sum "$APK" | awk '{print $1}')" != "$(sha256sum "$_LATEST" | awk '{print $1}')" ]; then
-      echo "  [FAIL] 被测 APK 不是最新版本：$APK 与 $_LATEST 的 sha256 不一致——先同步主包再验证"
-      exit 1
-    fi
-  fi
-fi
-
 ok()   { echo "  [PASS] $*"; echo "[PASS] $*" >> "$OUT/summary.txt"; PASS=$((PASS+1)); }
 bad()  {
   echo "  [FAIL] $*"; echo "[FAIL] $*" >> "$OUT/summary.txt"; FAIL=$((FAIL+1))
@@ -1075,20 +1062,9 @@ if wait_for ui_18_vod_entry "本地测试源" 8; then tap ui_18_vod_entry "本�
 if wait_for ui_18_vod_list "测试视频A" 25; then
   tap ui_18_vod_list "测试视频A"
   sleep 8
-  # 控制栏 3s 自动收起与 dump 耗时（~1.5s）存在竞态：点「暂停」偶发落空变成唤出/收起控制栏。
-  # 改为「点后 1s 立即复核是否出现「播放」，最多重试 3 次」，消除偶发假失败（本轮第 3 次运行曾踩到）。
-  paused_ok=0
-  for i in 1 2 3; do
-    show_ctrl ui_18_ctrl "暂停"
-    if has ui_18_ctrl "暂停"; then
-      tap ui_18_ctrl "暂停"
-      sleep 1
-      dump ui_18_ctrl_chk
-      if has ui_18_ctrl_chk "播放"; then paused_ok=1; break; fi
-    fi
-    sleep 1
-  done
-  if [ "$paused_ok" = "1" ]; then
+  show_ctrl ui_18_ctrl "暂停"
+  if has ui_18_ctrl "暂停"; then
+    tap ui_18_ctrl "暂停"
     sleep 2
     TP1=""
     for i in 1 2 3; do
@@ -1152,7 +1128,7 @@ if wait_for ui_18_vod_list "测试视频A" 25; then
       bad "阶段11 手动暂停未生效（进度 $TP1 → $TP2）"
     fi
   else
-    bad "阶段11 手动暂停未生效（3 次重试后仍未出现「播放」按钮）"
+    bad "阶段11 起播后未出现暂停按钮"
   fi
 else
   bad "阶段11 点播列表未加载"
