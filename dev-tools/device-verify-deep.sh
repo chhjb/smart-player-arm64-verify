@@ -1075,19 +1075,35 @@ if wait_for ui_18_vod_entry "本地测试源" 8; then tap ui_18_vod_entry "本�
 if wait_for ui_18_vod_list "测试视频A" 25; then
   tap ui_18_vod_list "测试视频A"
   sleep 8
-  # 控制栏 3s 自动收起与 dump 耗时（~1.5s）存在竞态：点「暂停」偶发落空变成唤出/收起控制栏。
-  # 改为「点后 1s 立即复核是否出现「播放」，最多重试 3 次」，消除偶发假失败（本轮第 3 次运行曾踩到）。
-  paused_ok=0
+  # 控制栏 3s 自动收起与 dump 耗时（~1.5-2.5s）存在竞态：show_ctrl 后 dump 完再点「暂停」
+  # 往往已越过 3s 边界，点击落在画面上变成唤出/收起控制栏，重试 3 次也总在同一位置落空
+  # （v5.0.142 两次容器运行均在此 FAIL）。改为：
+  # 1) 先 dump 学到「暂停」按钮坐标（PAUSE_XY，同一布局内不变）；
+  # 2) 等 4s 确认控制栏已收起（播放中 3s 自动收起），再「点中心唤出 → 0.5s 后按坐标点暂停」，
+  #    整个窗口约 0.7s，稳稳落在 3s 可见期内，不再依赖 dump 耗时；
+  # 3) 点后 1s 复核是否出现「播放」，失败则再等 4s 重复。
+  PAUSE_XY=""
   for i in 1 2 3; do
-    show_ctrl ui_18_ctrl "暂停"
-    if has ui_18_ctrl "暂停"; then
-      tap ui_18_ctrl "暂停"
-      sleep 1
-      dump ui_18_ctrl_chk
-      if has ui_18_ctrl_chk "播放"; then paused_ok=1; break; fi
+    show_ctrl ui_18_pre "暂停"
+    if has ui_18_pre "暂停"; then
+      PAUSE_XY=$(python3 dev-tools/ui_helper.py tap "$OUT/ui_18_pre.xml" "暂停" 2>/dev/null || true)
+      [ -n "$PAUSE_XY" ] && break
     fi
     sleep 1
   done
+  paused_ok=0
+  if [ -n "$PAUSE_XY" ]; then
+    sleep 4
+    for i in 1 2 3; do
+      adb shell input tap $(screen_center) >/dev/null 2>&1
+      sleep 0.5
+      adb shell input tap $PAUSE_XY >/dev/null 2>&1
+      sleep 1
+      dump ui_18_ctrl_chk
+      if has ui_18_ctrl_chk "播放"; then paused_ok=1; break; fi
+      sleep 4
+    done
+  fi
   if [ "$paused_ok" = "1" ]; then
     sleep 2
     TP1=""
