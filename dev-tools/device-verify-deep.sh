@@ -27,6 +27,19 @@ OUT="device-verify-deep-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
 PASS=0; FAIL=0
 
+# 预检：被测 APK 必须等于 publish-download 下最新版本化 APK。防「修复已提交、CI 仍在测旧主包」：
+# v5.0.141 第 2/3 次容器验证曾因主包仍是 v5.0.140 白跑，阶段 13 必然 FAIL。
+if [ -d publish-download ]; then
+  _LATEST=$(ls publish-download/智能播放器_v*.apk 2>/dev/null \
+    | sed -E 's/.*_v([0-9]+\.[0-9]+\.[0-9]+)\.apk/\1 &/' | sort -V | tail -1 | awk '{print $2}')
+  if [ -n "$_LATEST" ] && [ -f "$APK" ]; then
+    if [ "$(sha256sum "$APK" | awk '{print $1}')" != "$(sha256sum "$_LATEST" | awk '{print $1}')" ]; then
+      echo "  [FAIL] 被测 APK 不是最新版本：$APK 与 $_LATEST 的 sha256 不一致——先同步主包再验证"
+      exit 1
+    fi
+  fi
+fi
+
 ok()   { echo "  [PASS] $*"; echo "[PASS] $*" >> "$OUT/summary.txt"; PASS=$((PASS+1)); }
 bad()  {
   echo "  [FAIL] $*"; echo "[FAIL] $*" >> "$OUT/summary.txt"; FAIL=$((FAIL+1))
