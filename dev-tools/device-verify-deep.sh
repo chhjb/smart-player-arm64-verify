@@ -110,13 +110,18 @@ wait_for() { # $1=证据名 $2=文本 $3=轮数(每轮2秒)
 }
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 show_ctrl() { # $1=证据名 $2=期望出现的按钮文本（默认 暂停）：控制栏隐藏时点画面中心唤出
-  local tag="$1" want="${2:-暂停}"
+  # 控制栏 3s 自动收起会与 dump 产生时序竞态：单次判断可能恰好落在边界。
+  # 最多 3 次「无则点中心 → dump」，间隔 >0.6s 避免被判双击。
+  local tag="$1" want="${2:-暂停}" i=0
   dump "$tag"
-  if ! has "$tag" "$want"; then
+  while [ "$i" -lt 3 ]; do
+    has "$tag" "$want" && return 0
+    i=$((i+1))
     adb shell input tap $(screen_center) >/dev/null 2>&1
     sleep 0.6
     dump "$tag"
-  fi
+  done
+  return 0
 }
 ctrl_tap() { # $1=证据名 $2=按钮文本 $3=点后应出现的文本（可选）；最多重试 3 次
   local tag="$1" btn="$2" expect="${3:-}" i=0
@@ -1141,7 +1146,8 @@ prefs = json.load(open(out + "/prefs.json", encoding="utf-8"))
 live_fast = open(fix + "/live-fast.m3u", encoding="utf-8").read().replace("HOSTPLACEHOLDER", host)
 now = int(time.time() * 1000)
 fid = f"http://{host}:{port}/live-fast.m3u"
-prefs["tvConfigs"] = [c for c in prefs.get("tvConfigs", []) if c.get("id") != fid]
+# 只保留这一套直播配置：多套会在首页点「直播」时先进配置选择页而不是频道列表
+prefs["tvConfigs"] = [c for c in prefs.get("tvConfigs", []) if c.get("kind") != "live"]
 prefs["tvConfigs"].append({
     "id": fid, "name": "密集EPG直播", "url": fid, "cache": live_fast,
     "lastSiteKey": "", "kind": "live", "addedAt": now, "lastUsed": now + 2,
