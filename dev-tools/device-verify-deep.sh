@@ -1246,9 +1246,10 @@ if wait_for ui_13_vod_list "测试视频A" 25; then
   if has ui_13_ctrl "暂停"; then
     ok "阶段13 点播起播成功（可长按）"
     TP13_0=$(time_first ui_13_ctrl)
-    ( adb shell input swipe $SCX $SCY $SCX $SCY 2600 >/dev/null 2>&1 ) &
+    # 长按 6s 给 uiautomator dump 留足抓取窗口（dump 本身常需 1~2s，过短会抓到松手后的恢复态）
+    ( adb shell input swipe $SCX $SCY $SCX $SCY 6000 >/dev/null 2>&1 ) &
     LP13_PID=$!
-    sleep 1.4
+    sleep 1.2
     dump ui_13_hold
     shot 13_longpress_hold
     if has ui_13_hold "倍速播放中" && has ui_13_hold "2.0x"; then
