@@ -1168,9 +1168,11 @@ PY
   sleep 6
   dump ui_12_home
   tap ui_12_home "Tab 4 of 5"
-  if wait_for ui_12_live "密集自测" 15; then
-    ok "阶段12 密集 EPG 配置生效（频道列表出现密集自测）"
-    if wait_for ui_12_epg "EPG时钟档" 15; then
+  if wait_for ui_12_live "密集EPG直播" 15; then
+    tap ui_12_live "密集EPG直播"
+    if wait_for ui_12_channels "密集自测" 15; then
+      ok "阶段12 密集 EPG 配置生效（频道列表出现密集自测）"
+      if wait_for ui_12_epg "EPG时钟档" 15; then
       ok "阶段12 密集 EPG 加载成功（底部节目单出现 EPG时钟档）"
       EPG12_PARSE='import re, sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
@@ -1212,11 +1214,14 @@ print(cur)'
       else
         note "未提供 HTTP_LOG，跳过 EPG 请求计数"
       fi
+      else
+        bad "阶段12 密集 EPG 未加载（见 ui_12_epg.xml）"
+      fi
     else
-      bad "阶段12 密集 EPG 未加载（见 ui_12_epg.xml）"
+      bad "阶段12 频道列表未出现密集自测（见 ui_12_channels.xml）"
     fi
   else
-    bad "阶段12 密集 EPG 配置未生效（未出现密集自测）"
+    bad "阶段12 直播入口未显示密集EPG直播（见 ui_12_live.xml）"
   fi
   crash_clean 12 && ok "阶段12 无崩溃/ANR" || bad "阶段12 有崩溃/ANR"
 else
