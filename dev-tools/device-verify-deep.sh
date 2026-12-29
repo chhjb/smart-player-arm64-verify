@@ -1075,9 +1075,20 @@ if wait_for ui_18_vod_entry "本地测试源" 8; then tap ui_18_vod_entry "本�
 if wait_for ui_18_vod_list "测试视频A" 25; then
   tap ui_18_vod_list "测试视频A"
   sleep 8
-  show_ctrl ui_18_ctrl "暂停"
-  if has ui_18_ctrl "暂停"; then
-    tap ui_18_ctrl "暂停"
+  # 控制栏 3s 自动收起与 dump 耗时（~1.5s）存在竞态：点「暂停」偶发落空变成唤出/收起控制栏。
+  # 改为「点后 1s 立即复核是否出现「播放」，最多重试 3 次」，消除偶发假失败（本轮第 3 次运行曾踩到）。
+  paused_ok=0
+  for i in 1 2 3; do
+    show_ctrl ui_18_ctrl "暂停"
+    if has ui_18_ctrl "暂停"; then
+      tap ui_18_ctrl "暂停"
+      sleep 1
+      dump ui_18_ctrl_chk
+      if has ui_18_ctrl_chk "播放"; then paused_ok=1; break; fi
+    fi
+    sleep 1
+  done
+  if [ "$paused_ok" = "1" ]; then
     sleep 2
     TP1=""
     for i in 1 2 3; do
@@ -1141,7 +1152,7 @@ if wait_for ui_18_vod_list "测试视频A" 25; then
       bad "阶段11 手动暂停未生效（进度 $TP1 → $TP2）"
     fi
   else
-    bad "阶段11 起播后未出现暂停按钮"
+    bad "阶段11 手动暂停未生效（3 次重试后仍未出现「播放」按钮）"
   fi
 else
   bad "阶段11 点播列表未加载"
