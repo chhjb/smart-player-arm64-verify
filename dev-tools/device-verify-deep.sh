@@ -322,14 +322,18 @@ PY
   EPG_TIME_OK=$(python3 - "$OUT/ui_07_live_epg.xml" "$CONTAINER_TZ" <<'PY'
 import datetime, re, sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
-texts = [(n.get('text') or '') for n in root.iter('node') if (n.get('text') or '').strip()]
+texts = []
+for _n in root.iter('node'):
+    for _a in ('text', 'content-desc'):
+        _v = (_n.get(_a) or '').strip()
+        if _v: texts.append(_v)
 m = None
 for i, t in enumerate(texts):
     if 'EPG自测·当前·冒号时区' in t:
-        for cand in texts[i+1:i+4]:
+        for cand in texts[i+1:i+6]:
             m = re.match(r'^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$', cand.strip())
             if m: break
-        break
+    if m: break
 if not m:
     print('0'); raise SystemExit
 tz_raw = sys.argv[2] if len(sys.argv) > 2 else '+0000'
@@ -1050,11 +1054,21 @@ if wait_for ui_18_vod_list "测试视频A" 25; then
   if has ui_18_ctrl "暂停"; then
     tap ui_18_ctrl "暂停"
     sleep 2
-    dump ui_18_p1
-    TP1=$(time_first ui_18_p1)
+    TP1=""
+    for i in 1 2 3; do
+      show_ctrl ui_18_p1 "播放"
+      TP1=$(time_first ui_18_p1)
+      [ -n "$TP1" ] && break
+      sleep 1
+    done
     sleep 3
-    dump ui_18_p2
-    TP2=$(time_first ui_18_p2)
+    TP2=""
+    for i in 1 2 3; do
+      dump ui_18_p2
+      TP2=$(time_first ui_18_p2)
+      [ -n "$TP2" ] && break
+      sleep 1
+    done
     if has ui_18_p2 "播放" && [ -n "$TP1" ] && [ "$TP1" = "$TP2" ]; then
       ok "阶段11 手动暂停生效（进度冻结 $TP1）"
       adb shell input keyevent 3 >/dev/null 2>&1
@@ -1067,12 +1081,21 @@ if wait_for ui_18_vod_list "测试视频A" 25; then
       fi
       adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
       sleep 5
-      show_ctrl ui_18_fg "播放"
-      dump ui_18_fg
-      T3=$(time_first ui_18_fg)
+      T3=""
+      for i in 1 2 3; do
+        show_ctrl ui_18_fg "播放"
+        T3=$(time_first ui_18_fg)
+        [ -n "$T3" ] && break
+        sleep 1
+      done
       sleep 3
-      dump ui_18_fg2
-      T4=$(time_first ui_18_fg2)
+      T4=""
+      for i in 1 2 3; do
+        dump ui_18_fg2
+        T4=$(time_first ui_18_fg2)
+        [ -n "$T4" ] && break
+        sleep 1
+      done
       if has ui_18_fg2 "播放" && [ -n "$T3" ] && [ "$T3" = "$T4" ]; then
         ok "阶段11 回前台保持暂停（按钮为「播放」且进度冻结 $T3 = $T4）"
       else
