@@ -88,9 +88,10 @@ swipe_up() { # 向上滑动一屏（按当前分辨率比例，从 68% 高到 26
   adb shell input swipe $((w / 2)) $((h * 68 / 100)) $((w / 2)) $((h * 26 / 100)) 300 >/dev/null 2>&1
 }
 has()  { python3 dev-tools/ui_helper.py has "$OUT/$1.xml" "$2"; }
-time_first() { # $1=证据名（不含 .xml）：输出首个非零 mm:ss
+time_first() { # $1=证据名（不含 .xml）：输出最小 mm:ss（当前进度）；若为 00:00 输出空（未起播）
   python3 dev-tools/ui_helper.py times "$OUT/$1.xml" 2>/dev/null | tr ' ' '\n' \
-    | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1
+    | grep -E '^[0-9]{2}:[0-5][0-9]$' | awk -F: '{print ($1*60+$2) " " $0}' \
+    | sort -n | head -1 | awk '$1 > 0 {print $2}'
 }
 tap()  { # $1=证据名 $2=文本
   local xy
@@ -378,18 +379,18 @@ PY
     # 片源为 60 秒，避免 10 秒片在慢速 dump 下已播完停在 00:10 的边界误判。
     PROGRESS=""; PROGRESS2=""
     for i in $(seq 1 12); do
-      T1=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' \
-        | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1)
+      # 控制栏起播 3s 后自动收起（主流体验），读进度前先唤出（已显示则不点）
+      show_ctrl ui_08_player "暂停"
+      T1=$(time_first ui_08_player)
       if [ -n "$T1" ]; then
-        sleep 3
-        dump ui_08_player
-        T2=$(python3 dev-tools/ui_helper.py times "$OUT/ui_08_player.xml" 2>/dev/null | tr ' ' '\n' \
-          | grep -E '^00:[0-5][0-9]$' | grep -v '^00:00$' | head -1)
+        sleep 2
+        show_ctrl ui_08_player "暂停"
+        T2=$(time_first ui_08_player)
         if [ -n "$T2" ] && [ "$T1" != "$T2" ]; then
           PROGRESS="$T1"; PROGRESS2="$T2"; break
         fi
       fi
-      sleep 2; dump ui_08_player
+      sleep 2
     done
     shot 07b_player_progress
     if [ -n "$PROGRESS" ]; then
@@ -575,6 +576,12 @@ PY
           sleep 2
           dump ui_09e_live_player
         fi
+        # 控制栏起播 3s 后自动收起：未识别到直播控制时点画面中心唤出再取
+        if ! has ui_09e_live_player "直播中" && ! has ui_09e_live_player "选台" && ! has ui_09e_live_player "暂停" && ! has ui_09e_live_player "播放"; then
+          adb shell input tap $(screen_center) >/dev/null 2>&1
+          sleep 0.8
+          dump ui_09e_live_player
+        fi
         shot 07c_live_player
         adb logcat -d -t 800 > "$OUT/04c_logcat_live.txt" 2>/dev/null || true
         if has ui_09e_live_player "播放失败"; then
@@ -753,12 +760,12 @@ PY
       adb logcat -c 2>/dev/null || true
       tap ui_13_vod_list "测试视频B"
       sleep 7
-      dump ui_13_vod_playing
+      show_ctrl ui_13_vod_playing "暂停"
       shot 11_vod_playing
       adb logcat -d -t 1500 > "$OUT/07_logcat_stage6.txt" 2>/dev/null || true
       PV1=$(time_first ui_13_vod_playing)
-      sleep 3
-      dump ui_13_vod_playing2
+      sleep 2
+      show_ctrl ui_13_vod_playing2 "暂停"
       PV2=$(time_first ui_13_vod_playing2)
       if [ -n "$PV1" ] && [ -n "$PV2" ] && [ "$PV1" != "$PV2" ]; then
         ok "继续观看前置：点播再次起播（进度 $PV1 → $PV2）"
@@ -780,14 +787,14 @@ PY
       fi
       tap ui_13_home "测试视频B"
       sleep 5
-      dump ui_13_resume
+      show_ctrl ui_13_resume "暂停"
       shot 13_resume
       if has ui_13_resume "播放失败"; then
         bad "继续观看续播显示「播放失败」"
       else
         TR1=$(time_first ui_13_resume)
-        sleep 3
-        dump ui_13_resume2
+        sleep 2
+        show_ctrl ui_13_resume2 "暂停"
         TR2=$(time_first ui_13_resume2)
         if [ -n "$TR1" ] && [ -n "$TR2" ] && [ "$TR1" != "$TR2" ]; then
           ok "从继续观看续播成功（进度 $TR1 → $TR2）"
@@ -1122,6 +1129,93 @@ else
   bad "阶段11 点播列表未加载"
 fi
 crash_clean 11 && ok "阶段11 无崩溃/ANR" || bad "阶段11 有崩溃/ANR"
+
+echo "--- 阶段 12：直播页 EPG 时钟驱动自动切档 ---"
+# 注入第二套直播配置（url-tvg=/epg-fast.xml，每 10 秒一档），停留直播页不手动刷新，
+# 断言底部「正在播出」在分钟 tick 后自动切到下一档，且未重新拉取 XMLTV。
+if [ "$ROOTED" = "1" ] && [ -f "$OUT/prefs.json" ]; then
+  python3 - "$HOST_IP" "$PORT" "$OUT" "$FIX" <<'PY'
+import json, sys, time
+host, port, out, fix = sys.argv[1:5]
+prefs = json.load(open(out + "/prefs.json", encoding="utf-8"))
+live_fast = open(fix + "/live-fast.m3u", encoding="utf-8").read().replace("__HOST__", host)
+now = int(time.time() * 1000)
+fid = f"http://{host}:{port}/live-fast.m3u"
+prefs["tvConfigs"] = [c for c in prefs.get("tvConfigs", []) if c.get("id") != fid]
+prefs["tvConfigs"].append({
+    "id": fid, "name": "密集EPG直播", "url": fid, "cache": live_fast,
+    "lastSiteKey": "", "kind": "live", "addedAt": now, "lastUsed": now + 2,
+})
+prefs["activeLiveConfigId"] = fid
+prefs["liveLayout"] = 0
+open(out + "/prefs_fast.json", "w", encoding="utf-8").write(json.dumps(prefs, ensure_ascii=False))
+print("prefs_fast.json 生成")
+PY
+  adb shell am force-stop "$PKG" >/dev/null 2>&1
+  sleep 1
+  adb push "$OUT/prefs_fast.json" /data/local/tmp/smart_player_prefs_fast.json >/dev/null 2>&1
+  adb shell "cat /data/local/tmp/smart_player_prefs_fast.json > /data/user/0/$PKG/app_flutter/smart_player_prefs.json"
+  adb shell "chown $APPUID:$APPGID /data/user/0/$PKG/app_flutter/smart_player_prefs.json; chmod 600 /data/user/0/$PKG/app_flutter/smart_player_prefs.json; restorecon /data/user/0/$PKG/app_flutter/smart_player_prefs.json 2>/dev/null || true"
+  adb logcat -c 2>/dev/null || true
+  adb logcat -c -b crash 2>/dev/null || true
+  adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+  sleep 6
+  dump ui_12_home
+  tap ui_12_home "Tab 4 of 5"
+  if wait_for ui_12_live "密集自测" 15; then
+    ok "阶段12 密集 EPG 配置生效（频道列表出现密集自测）"
+    if wait_for ui_12_epg "EPG时钟档" 15; then
+      ok "阶段12 密集 EPG 加载成功（底部节目单出现 EPG时钟档）"
+      EPG12_PARSE='import re, sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+texts = []
+for n in root.iter("node"):
+    for a in ("text", "content-desc"):
+        v = (n.get(a) or "").strip()
+        if v: texts.append(v)
+cur = ""
+for i, t in enumerate(texts):
+    if "正在播出" in t:
+        for cand in texts[i:i + 6]:
+            mm = re.search(r"EPG时钟档\d{2}", cand)
+            if mm:
+                cur = mm.group(0)
+                break
+    if cur: break
+print(cur)'
+      EPG12_A=$(python3 -c "$EPG12_PARSE" "$OUT/ui_12_epg.xml")
+      H12_0=0
+      if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+        H12_0=$(grep -c 'GET /epg-fast.xml' "$HTTP_LOG" || true)
+      fi
+      sleep 78
+      dump ui_12_epg2
+      EPG12_B=$(python3 -c "$EPG12_PARSE" "$OUT/ui_12_epg2.xml")
+      if [ -n "$EPG12_A" ] && [ -n "$EPG12_B" ] && [ "$EPG12_A" != "$EPG12_B" ]; then
+        ok "阶段12 停留直播页自动切档（$EPG12_A → $EPG12_B，无手动刷新）"
+      else
+        bad "阶段12 节目未自动切档（$EPG12_A → $EPG12_B，见 ui_12_epg*.xml）"
+      fi
+      if [ -n "$HTTP_LOG" ] && [ -f "$HTTP_LOG" ]; then
+        H12_1=$(grep -c 'GET /epg-fast.xml' "$HTTP_LOG" || true)
+        if [ "${H12_1:-0}" = "${H12_0:-0}" ]; then
+          ok "阶段12 自动切档未重复拉取 XMLTV（请求数 $H12_0 → $H12_1）"
+        else
+          bad "阶段12 自动切档伴随重复拉取 XMLTV（请求数 $H12_0 → $H12_1）"
+        fi
+      else
+        note "未提供 HTTP_LOG，跳过 EPG 请求计数"
+      fi
+    else
+      bad "阶段12 密集 EPG 未加载（见 ui_12_epg.xml）"
+    fi
+  else
+    bad "阶段12 密集 EPG 配置未生效（未出现密集自测）"
+  fi
+  crash_clean 12 && ok "阶段12 无崩溃/ANR" || bad "阶段12 有崩溃/ANR"
+else
+  note "未 root 或缺少 prefs.json，跳过阶段12"
+fi
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
 echo "--- 结果：PASS=$PASS FAIL=$FAIL ---" >> "$OUT/summary.txt"

@@ -52,13 +52,41 @@ def _epg_xml():
     return "\n".join(parts)
 
 
+def _epg_fast_xml():
+    """密集短档 XMLTV：每 10 秒一档，用于端到端验证直播页时钟驱动自动切档。
+
+    与 /epg.xml 分开，避免影响主流程的 2 频道/换台断言。
+    """
+    now = datetime.datetime.now(datetime.timezone.utc)
+    base = now - datetime.timedelta(seconds=60)
+
+    def fmt(dt):
+        return (dt + datetime.timedelta(hours=8)).strftime("%Y%m%d%H%M%S") + " +08:00"
+
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<tv>',
+        '  <channel id="chfast"><display-name>密集自测</display-name></channel>',
+    ]
+    for i in range(60):
+        a = base + datetime.timedelta(seconds=10 * i)
+        b = a + datetime.timedelta(seconds=10)
+        parts.append(
+            f'  <programme start="{fmt(a)}" stop="{fmt(b)}" channel="chfast">'
+            f'<title>EPG时钟档{i:02d}</title></programme>'
+        )
+    parts.append('</tv>')
+    return "\n".join(parts)
+
+
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
 
     def do_GET(self):
-        if self.path.split("?", 1)[0] == "/epg.xml":
-            body = _epg_xml().encode("utf-8")
+        path = self.path.split("?", 1)[0]
+        if path in ("/epg.xml", "/epg-fast.xml"):
+            body = (_epg_fast_xml() if path == "/epg-fast.xml" else _epg_xml()).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/xml; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
