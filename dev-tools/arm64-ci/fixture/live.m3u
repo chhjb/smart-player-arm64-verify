@@ -1,4 +1,4 @@
-#EXTM3U
+#EXTM3U url-tvg="http://__HOST__:8088/epg.xml"
 #EXTINF:-1 tvg-name="测试频道一",测试频道一
 http://__HOST__:8088/test.mp4
 #EXTINF:-1 tvg-name="测试频道二",测试频道二

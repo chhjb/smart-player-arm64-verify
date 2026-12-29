@@ -304,6 +304,47 @@ PY
     bad "直播频道列表未加载出测试频道"
   fi
   shot 06_live_loaded
+
+  # EPG 端到端：fixture 的 url-tvg 指向动态 XMLTV（+08:00 冒号时区 + 省略 stop），
+  # 验证 App 拉取 → 解析 → 当前/下一节目与时间窗换算全链路，不依赖外部节目单源。
+  if wait_for ui_07_live_epg "节目单 2 频道" 12; then
+    ok "EPG 拉取与解析成功（节目单 2 频道）"
+  else
+    bad "EPG 未加载或解析为空（见 ui_07_live_epg.xml）"
+  fi
+  if has ui_07_live_epg "EPG自测·当前·冒号时区" && has ui_07_live_epg "EPG自测·下一·省略stop"; then
+    ok "EPG 当前/下一节目正确（+08:00 冒号时区与省略 stop 生效）"
+  else
+    bad "EPG 当前/下一节目显示错误（见 ui_07_live_epg.xml）"
+  fi
+  CONTAINER_TZ=$(adb shell date +%z 2>/dev/null | tr -d '\r')
+  EPG_TIME_OK=$(python3 - "$OUT/ui_07_live_epg.xml" "$CONTAINER_TZ" <<'PY'
+import datetime, html, re, sys
+raw = open(sys.argv[1], encoding='utf-8', errors='ignore').read()
+text = html.unescape(re.sub(r'<[^>]+>', ' ', raw))
+m = re.search(r'EPG自测·当前·冒号时区\s+(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})', text)
+if not m:
+    print('0'); raise SystemExit
+tz_raw = sys.argv[2] if len(sys.argv) > 2 else '+0000'
+mt = re.match(r'^([+-])(\d{2})(\d{2})$', tz_raw)
+if not mt:
+    print('0'); raise SystemExit
+off = (int(mt.group(2)) * 60 + int(mt.group(3))) * (1 if mt.group(1) == '+' else -1)
+tz = datetime.timezone(datetime.timedelta(minutes=off))
+now = datetime.datetime.now(datetime.timezone.utc).astimezone(tz)
+want_s = (now - datetime.timedelta(minutes=20)).strftime('%H:%M')
+want_e = (now + datetime.timedelta(minutes=10)).strftime('%H:%M')
+def mins(s):
+    h, mi = map(int, s.split(':'))
+    return h * 60 + mi
+print('1' if abs(mins(m.group(1)) - mins(want_s)) <= 1 and abs(mins(m.group(2)) - mins(want_e)) <= 1 else '0')
+PY
+)
+  if [ "$EPG_TIME_OK" = "1" ]; then
+    ok "EPG 时间窗与设备本地时区一致（+08:00 未偏 8 小时，省略 stop 正确收尾）"
+  else
+    bad "EPG 时间窗与设备本地时区不符（容器时区 $CONTAINER_TZ，见 ui_07_live_epg.xml）"
+  fi
   crash_clean 02 && ok "阶段 2 无崩溃/ANR" || bad "阶段 2 有崩溃/ANR"
 
   echo "--- 阶段 3：点播起播 ---"
@@ -986,6 +1027,71 @@ PY
     bad "设置页未找到「点播配置」入口"
   fi
 fi
+
+echo "--- 阶段 11：手动暂停 → 切后台 → 回前台保持暂停 ---"
+adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
+sleep 1
+adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+sleep 5
+dump ui_18_home
+tap ui_18_home "Tab 3 of 5"
+if wait_for ui_18_vod_entry "本地测试源" 8; then tap ui_18_vod_entry "本地测试源"; fi
+if wait_for ui_18_vod_list "测试视频A" 25; then
+  tap ui_18_vod_list "测试视频A"
+  sleep 8
+  show_ctrl ui_18_ctrl "暂停"
+  if has ui_18_ctrl "暂停"; then
+    tap ui_18_ctrl "暂停"
+    sleep 2
+    dump ui_18_p1
+    TP1=$(time_first ui_18_p1)
+    sleep 3
+    dump ui_18_p2
+    TP2=$(time_first ui_18_p2)
+    if has ui_18_p2 "播放" && [ -n "$TP1" ] && [ "$TP1" = "$TP2" ]; then
+      ok "阶段11 手动暂停生效（进度冻结 $TP1）"
+      adb shell input keyevent 3 >/dev/null 2>&1
+      sleep 4
+      adb shell dumpsys audio > "$OUT/11_audio_bg.txt" 2>/dev/null || true
+      if [ -n "${APPUID:-}" ] && grep -iE "u/pid:?${APPUID}/|uid/?pid[ :=]+${APPUID}/|uid=${APPUID}\b|\(${APPUID}\)" "$OUT/11_audio_bg.txt" 2>/dev/null | grep -qiE "state[:=](started|3)|started"; then
+        bad "阶段11 手动暂停后切后台仍有 started 音频"
+      else
+        ok "阶段11 手动暂停后切后台无 started 音频"
+      fi
+      adb shell am start -n "$PKG/.IconBlue" >/dev/null 2>&1
+      sleep 5
+      show_ctrl ui_18_fg "播放"
+      dump ui_18_fg
+      T3=$(time_first ui_18_fg)
+      sleep 3
+      dump ui_18_fg2
+      T4=$(time_first ui_18_fg2)
+      if has ui_18_fg2 "播放" && [ -n "$T3" ] && [ "$T3" = "$T4" ]; then
+        ok "阶段11 回前台保持暂停（按钮为「播放」且进度冻结 $T3 = $T4）"
+      else
+        bad "阶段11 回前台未保持暂停（按钮/进度 $T3 → $T4）"
+      fi
+      tap ui_18_fg2 "播放"
+      sleep 2
+      shot 11_resume_a
+      sleep 3
+      shot 11_resume_b
+      RDIFF2=$(python3 dev-tools/img_diff.py "$OUT/11_resume_a.png" "$OUT/11_resume_b.png" 2>/dev/null | tr -d '\r')
+      if [ -n "$RDIFF2" ] && awk -v d="$RDIFF2" 'BEGIN{exit !(d>1.0)}'; then
+        ok "阶段11 手动恢复播放生效（像素差 $RDIFF2 > 1.0）"
+      else
+        bad "阶段11 手动恢复播放未生效（像素差 ${RDIFF2:-NA}）"
+      fi
+    else
+      bad "阶段11 手动暂停未生效（进度 $TP1 → $TP2）"
+    fi
+  else
+    bad "阶段11 起播后未出现暂停按钮"
+  fi
+else
+  bad "阶段11 点播列表未加载"
+fi
+crash_clean 11 && ok "阶段11 无崩溃/ANR" || bad "阶段11 有崩溃/ANR"
 
 echo "--- 结果：PASS=$PASS FAIL=$FAIL；证据目录 $OUT ---"
 echo "--- 结果：PASS=$PASS FAIL=$FAIL ---" >> "$OUT/summary.txt"
