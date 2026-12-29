@@ -214,6 +214,7 @@ prefs = {
     ],
     "activeVodConfigId": vod_id,
     "activeLiveConfigId": live_id,
+    "liveLayout": 0,
 }
 open(out + "/prefs.json", "w", encoding="utf-8").write(json.dumps(prefs, ensure_ascii=False))
 print("prefs.json 生成：vod cache=%d 字节, live cache=%d 字节" % (len(cfg), len(live)))
@@ -306,7 +307,7 @@ PY
   shot 06_live_loaded
 
   # EPG 端到端：fixture 的 url-tvg 指向动态 XMLTV（+08:00 冒号时区 + 省略 stop），
-  # 验证 App 拉取 → 解析 → 当前/下一节目与时间窗换算全链路，不依赖外部节目单源。
+  # 注入 liveLayout=0（带底部「正在播出/接下来」条带的布局）验证拉取 → 解析 → UI 全链路。
   if wait_for ui_07_live_epg "节目单 2 频道" 12; then
     ok "EPG 拉取与解析成功（节目单 2 频道）"
   else
@@ -319,10 +320,16 @@ PY
   fi
   CONTAINER_TZ=$(adb shell date +%z 2>/dev/null | tr -d '\r')
   EPG_TIME_OK=$(python3 - "$OUT/ui_07_live_epg.xml" "$CONTAINER_TZ" <<'PY'
-import datetime, html, re, sys
-raw = open(sys.argv[1], encoding='utf-8', errors='ignore').read()
-text = html.unescape(re.sub(r'<[^>]+>', ' ', raw))
-m = re.search(r'EPG自测·当前·冒号时区\s+(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})', text)
+import datetime, re, sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+texts = [(n.get('text') or '') for n in root.iter('node') if (n.get('text') or '').strip()]
+m = None
+for i, t in enumerate(texts):
+    if 'EPG自测·当前·冒号时区' in t:
+        for cand in texts[i+1:i+4]:
+            m = re.match(r'^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$', cand.strip())
+            if m: break
+        break
 if not m:
     print('0'); raise SystemExit
 tz_raw = sys.argv[2] if len(sys.argv) > 2 else '+0000'
