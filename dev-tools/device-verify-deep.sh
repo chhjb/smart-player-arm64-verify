@@ -1138,7 +1138,7 @@ if [ "$ROOTED" = "1" ] && [ -f "$OUT/prefs.json" ]; then
 import json, sys, time
 host, port, out, fix = sys.argv[1:5]
 prefs = json.load(open(out + "/prefs.json", encoding="utf-8"))
-live_fast = open(fix + "/live-fast.m3u", encoding="utf-8").read().replace("__HOST__", host)
+live_fast = open(fix + "/live-fast.m3u", encoding="utf-8").read().replace("HOSTPLACEHOLDER", host)
 now = int(time.time() * 1000)
 fid = f"http://{host}:{port}/live-fast.m3u"
 prefs["tvConfigs"] = [c for c in prefs.get("tvConfigs", []) if c.get("id") != fid]

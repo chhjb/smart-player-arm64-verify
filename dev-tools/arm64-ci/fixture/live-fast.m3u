@@ -1,3 +1,3 @@
-#EXTM3U url-tvg="http://__HOST__:8088/epg-fast.xml"
+#EXTM3U url-tvg="http://HOSTPLACEHOLDER:8088/epg-fast.xml"
 #EXTINF:-1 tvg-id="chfast" tvg-name="密集自测",密集自测
-http://__HOST__:8088/test.mp4
+http://HOSTPLACEHOLDER:8088/test.mp4
